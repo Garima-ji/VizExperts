@@ -40,17 +40,34 @@ class PhotoContext:
     wlabels: np.ndarray              # CAD labels warped into the photo (nearest)
     parents: set[int]                # structural parts (box / plate) = "bare surface"
     H: np.ndarray
+    sig_bgr: np.ndarray | None = None  # photo for S0 / S2 / S4 (v2: mildly pre-blurred); None = bgr
+
+    @property
+    def signal_bgr(self) -> np.ndarray:
+        return self.bgr if self.sig_bgr is None else self.sig_bgr
 
 
-def build_context(real_bgr: np.ndarray, labels: np.ndarray, H: np.ndarray, reg_cfg: dict) -> PhotoContext:
+def preblur(bgr: np.ndarray, sigma: float) -> np.ndarray:
+    """Mild common pre-blur for the appearance signals (v2): evens out JPEG blocking, sensor
+    noise and slight defocus, so that S0 / S2 / S4 compare content rather than image quality."""
+    return cv2.GaussianBlur(bgr, (0, 0), sigma) if sigma and sigma > 0 else bgr
+
+
+def build_context(real_bgr: np.ndarray, labels: np.ndarray, H: np.ndarray, reg_cfg: dict,
+                  signal_blur: float = 0.0) -> PhotoContext:
+    """`signal_blur` > 0 (v2): S0 colour / gradient / edge density, S2 crops and S4 use a pre-blurred
+    copy; S1, the hole test and the Phase 4 locator keep the original photo's edges."""
     gray = pp.clahe(pp.to_gray(real_bgr), reg_cfg["clahe_clip"], reg_cfg["clahe_tile"])
-    lab = cv2.cvtColor(real_bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
-    grad = pp.gradient_magnitude(gray, 1.5)
-    edges = pp.auto_canny(gray, reg_cfg["edge_blur_sigma"], reg_cfg["edge_hi_percentile"])
+    sig = preblur(real_bgr, signal_blur)
+    sgray = gray if sig is real_bgr else pp.clahe(pp.to_gray(sig), reg_cfg["clahe_clip"], reg_cfg["clahe_tile"])
+    lab = cv2.cvtColor(sig, cv2.COLOR_BGR2LAB).astype(np.float32)
+    grad = pp.gradient_magnitude(sgray, 1.5)
+    edges = pp.auto_canny(sgray, reg_cfg["edge_blur_sigma"], reg_cfg["edge_hi_percentile"])
     oedges = OrientedEdges(gray, reg_cfg["qa_oriented_scale"], reg_cfg["qa_orientation_bins"],
                            reg_cfg["edge_blur_sigma"], reg_cfg["edge_hi_percentile"])
     return PhotoContext(real_bgr, gray, lab, grad, edges, oedges, warp_labels(labels, H, real_bgr.shape[:2]),
-                        anchor_labels(labels, reg_cfg["qa_anchor_min_frac"]), H)
+                        anchor_labels(labels, reg_cfg["qa_anchor_min_frac"]), H,
+                        None if sig is real_bgr else sig)
 
 
 @dataclass
@@ -241,7 +258,7 @@ def reference_change(roi: PartROI, own: np.ndarray, ctx: PhotoContext, ref_bgr: 
     T = np.array([[1, 0, -x0], [0, 1, -y0], [0, 0, 1]], float)
     ref_crop = cv2.warpPerspective(ref_bgr, T @ M, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
     a = cv2.GaussianBlur(pp.to_gray(ref_crop).astype(np.float32), (0, 0), 1.5)
-    b = cv2.GaussianBlur(pp.to_gray(ctx.bgr[y0:y1, x0:x1]).astype(np.float32), (0, 0), 1.5)
+    b = cv2.GaussianBlur(pp.to_gray(ctx.signal_bgr[y0:y1, x0:x1]).astype(np.float32), (0, 0), 1.5)
     region = _within(filled, cfg["s4_dilate_px"])
     r = int(cfg["s4_search_px"])
     ys, xs = np.nonzero(region)

@@ -80,6 +80,10 @@ class RegistrationResult:
     seconds: float
     inlier_pts_cad: np.ndarray | None = None
     inlier_pts_real: np.ndarray | None = None
+    # in-plane rotation support (rotation.py; registration.rotation_search). None / "off" when not used
+    rotation_deg: float | None = None      # global in-plane rotation of the photo vs the CAD (deg, CCW)
+    rotation_path: str = "off"             # identity | rot90xK | warp | failed | off
+    rotation_info: dict | None = None      # hypotheses and their scores
 
     @property
     def ok(self) -> bool:
@@ -97,6 +101,7 @@ class RegistrationResult:
             "edge_rmse_all_parts_px": self.edge_rmse_all_parts, "anchor_stencils": self.anchors,
             "sanity_ok": self.sanity_ok, "messages": self.messages, "seconds": round(self.seconds, 2),
             "H": np.round(self.H, 8).tolist(), "candidates": [cand(c) for c in self.candidates],
+            "rotation_deg": self.rotation_deg, "rotation_path": self.rotation_path, "rotation_info": self.rotation_info,
         }
 
 

@@ -184,7 +184,8 @@ def summarize(rows: list[dict], photos: list[dict]) -> dict:
             rel = float(np.hypot(r["dx"] - b["dx"], r["dy"] - b["dy"]))
             out["testimage2"][st] = {"shift_vs_bg00_px": _f(rel), "residual_px": r["shift_px"], "phase1_px": ref,
                                      "threshold_px": r["threshold_px"]}
-            check(f"TestImage2 #{st} shift vs BG_00 agrees with Phase 1 ({ref} px) within 3 px",
+            check(f"[known xfail: pasted, resampled stack] TestImage2 #{st} shift vs BG_00 agrees with "
+                  f"Phase 1 ({ref} px) within 3 px",
                   abs(rel - ref) <= 3.0, f"{rel:.1f} px")
     return out
 

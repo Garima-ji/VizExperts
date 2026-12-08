@@ -21,6 +21,7 @@ from vizexpert.parts.roi import PartROI, project_parts
 from vizexpert.parts.spec import VisibilityResult, compute_part_specs
 from vizexpert.presence.decision import PartDecision
 from vizexpert.presence.pipeline import presence
+from vizexpert.registration.rotation import upright_view
 from vizexpert.registration.cache import register_cached
 from vizexpert.registration.register import GATE_FAIL, RegistrationResult
 
@@ -43,6 +44,7 @@ class PipelineResult:
     locations: dict = field(default_factory=dict)                     # stencil -> PartLocation
     timings: dict[str, float] = field(default_factory=dict)
     s2_used: bool = False
+    analysis_H: np.ndarray | None = None                             # CAD -> real_bgr (upright frame)
 
     @property
     def ok(self) -> bool:
@@ -77,31 +79,41 @@ class Pipeline:
     def register(self, case: CaseData, real_bgr: np.ndarray) -> tuple[RegistrationResult, bool]:
         return register_cached(case.cad_bgr, case.labels, real_bgr, self.cfg["registration"], self.cache_dir)
 
-    def run(self, case: CaseData, image: str | Path, reference: str | Path | None = None) -> PipelineResult:
+    def run(self, case: CaseData, image: str | Path | np.ndarray, reference: str | Path | None = None,
+            registration: RegistrationResult | None = None, name: str | None = None) -> PipelineResult:
+        """`image`: a path or an already-loaded BGR array (then `name` labels it). `registration`:
+        reuse a known result instead of registering (used by the synthetic evaluation for local
+        edits of a photo whose registration is known)."""
         cfg = self.cfg
         t = {}
         t0 = time.perf_counter()
-        real, _ = read_image(image)
+        if isinstance(image, np.ndarray):
+            real, image = image, Path(name or "image.png")
+        else:
+            real, _ = read_image(image)
         vis = compute_part_specs(case.labels, case.parts, cfg["visibility"])
-        reg, cached = self.register(case, real)
+        reg, cached = (registration, True) if registration is not None else self.register(case, real)
         t["registration"] = time.perf_counter() - t0
+        # a photo taken with the camera rotated is analysed turned upright (the frame the frozen
+        # detector was built on); identity for upright photos
+        real, H = upright_view(real, reg)
         res = PipelineResult(case, cfg, Path(image), real, Path(reference) if reference else None, reg, cached, vis,
-                             s2_used=self.s2 is not None)
+                             s2_used=self.s2 is not None, analysis_H=H)
         if not res.ok:
             t["total"] = time.perf_counter() - t0
             res.timings = t
             return res
-        res.rois = project_parts(vis.parts, reg.H, real.shape[:2], cfg, vis.threshold_px)
+        res.rois = project_parts(vis.parts, H, real.shape[:2], cfg, vis.threshold_px)
         ref = None
         if reference:
             t1 = time.perf_counter()
             ref_bgr, _ = read_image(reference)
             ref_reg, _ = self.register(case, ref_bgr)
             if ref_reg.gate != GATE_FAIL:
-                ref = (ref_bgr, ref_reg.H)
+                ref = upright_view(ref_bgr, ref_reg)
             t["reference_registration"] = time.perf_counter() - t1
         t2 = time.perf_counter()
-        pres = presence(real, case.labels, reg.H, res.rois, cfg, ref, self.s2, case.cad_bgr)
+        pres = presence(real, case.labels, H, res.rois, cfg, ref, self.s2, case.cad_bgr)
         res.presence = {CAD_ONLY: pres["cad_only"], WITH_REFERENCE: pres["with_reference"]}
         t["presence"] = time.perf_counter() - t2
         t3 = time.perf_counter()

@@ -92,6 +92,7 @@ class DinoV2Appearance:
         for c, par in (rests_on or {}).items():
             children.setdefault(par, []).append(by_st[c])
         h, w = ctx.bgr.shape[:2]
+        photo = ctx.signal_bgr
         cad_in_photo = cv2.warpPerspective(cad_bgr, ctx.H, (w, h), flags=cv2.INTER_LINEAR)
         vis = [r for r in rois if r.visible]
         real_c, real_m, cad_c, cad_m, ring_c, ring_m = [], [], [], [], [], []
@@ -101,12 +102,18 @@ class DinoV2Appearance:
             m = int(max(6, cfg["s2_crop_margin"] * max(bw, bh)))
             box = (x - m, y - m, x + bw + m, y + bh + m)
             # real: part region moved by the local offset found by S1
-            crop = _crop(ctx.bgr, box, (dx, dy))
+            crop = _crop(photo, box, (dx, dy))
             rm = _mask_in_box(r, box)
             cut = np.zeros_like(rm)
             for ch in children.get(r.stencil, []):
                 cdx, cdy = signals[ch.stencil].offset if ch.stencil in signals else (0, 0)
                 cm = _mask_in_box(ch, box, (cdx - dx, cdy - dy))
+                if cfg.get("s2_child_sweep", False):
+                    # v2: the child is a prism standing on the part. Its base sits where the part is
+                    # (crop frame: no shift), its top face where S1 found it; the side faces seen in
+                    # perspective fill the hull of both. Cutting only the top face left the nut's
+                    # sides in the washer's crop (washer 5 / part 6: the largest parallax)
+                    cm = _hull_mask(cm | _mask_in_box(ch, box, (0, 0)))
                 cut |= cv2.dilate(cm.astype(np.uint8), _disk(int(cfg["s2_child_margin_px"]))).astype(bool)
             rm &= ~cut
             if cut.any() and rm.any():
@@ -120,7 +127,7 @@ class DinoV2Appearance:
             cad_m.append(_mask_in_box(r, box))
             # bare surface ring around the part (parent labels only), in a larger box
             ring_box, ring_mask = _ring(r, ctx, (dx, dy), cfg)
-            ring_c.append(_crop(ctx.bgr, ring_box, (0, 0)))
+            ring_c.append(_crop(photo, ring_box, (0, 0)))
             ring_m.append(ring_mask)
         e_real = self.embed(real_c, real_m)
         e_cad = self.embed(cad_c, cad_m)
@@ -146,6 +153,14 @@ class DinoV2Appearance:
             out[r.stencil] = {"s2_cad": float(s2_cad), "s2_peer": s2_peer, "cad_raw": raw, "bare": bare,
                               "peers": [vis[j].stencil for j in peers], "peer_sims": [round(s, 3) for s in sims]}
         return out
+
+
+def _hull_mask(m: np.ndarray) -> np.ndarray:
+    pts = cv2.findNonZero(m.astype(np.uint8))
+    out = np.zeros(m.shape, np.uint8)
+    if pts is not None:
+        cv2.fillConvexPoly(out, cv2.convexHull(pts), 1)
+    return out.astype(bool)
 
 
 def _crop(img: np.ndarray, box, shift) -> np.ndarray:

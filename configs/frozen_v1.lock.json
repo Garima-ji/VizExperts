@@ -1,0 +1,9 @@
+{
+ "version": "v1",
+ "file": "frozen_v1.yaml",
+ "sha256": "7b71cc117d90f2200f387dd81cc80a8ec576e71f67a7a65ae09ec19c7e6da07d",
+ "created": "2026-12-08T21:40:16",
+ "git_commit": "2a44f2c39fb314515d434d692fb5c249827c7c08",
+ "working_tree_dirty": true,
+ "note": "thresholds chosen on the 5 provided photos (tuning set); frozen before any synthetic sample was generated"
+}

@@ -194,4 +194,9 @@ def judge(roi: PartROI, phase3: str, loc: PartLocation | None, front: bool, mode
     if phase3 == "PRESENT":
         res.status = PRESENT if res.location_status == NOT_ASSESSED else res.location_status
         res.reason = res.location_reason
+    elif cfg.get("precedence", "v1") == "v2" and res.shift_reliable and res.location_status in (SHIFTED, WRONG_SIZE):
+        # v2: MISSING > SHIFTED / WRONG_SIZE (confident location) > ANOMALY > UNCERTAIN. A part that
+        # moved also looks "changed" (S4) or off its CAD outline; a confident location explains that.
+        res.status = res.location_status
+        res.reason = f"{res.location_reason} (presence check alone: {phase3})"
     return res

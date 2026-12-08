@@ -67,10 +67,10 @@ REPORT = _obj({
     "registration": _obj({
         "gate": {"type": "string", "enum": ["PASS", "WARN", "REGISTRATION_FAILED"]},
         "method": {"type": "string"}, "edge_rmse_px": {"type": NUM}, "edge_coverage": {"type": NUM},
-        "n_matches": {"type": "integer"}, "n_inliers": {"type": "integer"}, "inlier_rmse_px": {"type": NUM},
         "messages": {"type": "array", "items": {"type": "string"}},
         "H": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}},
         "seconds": {"type": "number"}, "from_cache": {"type": "boolean"},
+        "rotation_deg": {"type": NUM}, "rotation_path": {"type": "string"},
     }),
     "scale": _obj({
         "mm_per_px": {"type": NUM}, "approximate": {"type": "boolean", "enum": [True]}, "note": {"type": "string"},
@@ -88,6 +88,7 @@ REPORT = _obj({
         "review": {"type": "array", "items": {"type": "string"}},
     }),
     "parts": {"type": "array", "items": PART},
+    "debug": {"type": "object"},
 })
 
 _PY = {"object": dict, "array": list, "string": str, "boolean": bool, "null": type(None)}

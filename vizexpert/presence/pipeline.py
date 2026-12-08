@@ -6,7 +6,7 @@ import numpy as np
 
 from vizexpert.parts.roi import PartROI
 from vizexpert.presence.decision import MISSING, PartDecision, assess, decide, rests_on_map
-from vizexpert.presence.signals import build_context, part_signals
+from vizexpert.presence.signals import build_context, part_signals, preblur
 
 
 def presence(real_bgr: np.ndarray, labels: np.ndarray, H: np.ndarray, rois: list[PartROI], cfg: dict,
@@ -19,7 +19,10 @@ def presence(real_bgr: np.ndarray, labels: np.ndarray, H: np.ndarray, rois: list
              "ctx": PhotoContext} (the context is reused by Phase 4).
     """
     pcfg = cfg["presence"]
-    ctx = build_context(real_bgr, labels, H, cfg["registration"])
+    blur = float(pcfg.get("signal_preblur_sigma", 0.0))
+    ctx = build_context(real_bgr, labels, H, cfg["registration"], blur)
+    if reference is not None and blur > 0:
+        reference = (preblur(reference[0], blur), reference[1])     # S4 compares like with like
     signals = {}
     for r in rois:
         if r.visible:

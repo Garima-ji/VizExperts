@@ -142,7 +142,11 @@ def locate_part(roi: PartROI, gray: np.ndarray, wlabels: np.ndarray, parents: se
     def refine(start_radius, cx=0.0, cy=0.0):
         """Coarse translation(+rotation) over `start_radius` around (cx, cy), then coordinate
         descent over scale, rotation and translation."""
-        angles = np.arange(-rot_range, rot_range + 1e-9, cfg["coarse_rot_step_deg"]) if rot_range > 0 else [0.0]
+        if period == 60.0 and cfg.get("hex_coarse_rot_step_deg"):
+            # v2: the whole 60 deg period (-30 and +30 are the same pose) at a finer step
+            angles = np.arange(-30.0, 30.0 - 1e-9, cfg["hex_coarse_rot_step_deg"])
+        else:
+            angles = np.arange(-rot_range, rot_range + 1e-9, cfg["coarse_rot_step_deg"]) if rot_range > 0 else [0.0]
         step = cfg["coarse_step_px"] if start_radius > 3 * cfg["coarse_step_px"] else 1
         sc, dx, dy, _, th = min((search(1.0, t, start_radius, step, cx, cy) + (t,) for t in angles),
                                 key=lambda t: t[0])

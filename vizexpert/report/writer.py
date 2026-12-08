@@ -46,6 +46,32 @@ def _jsonable(o):
     return o
 
 
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def rel_path(path) -> str | None:
+    """Path relative to the project root when inside it, else just the file name: never an
+    absolute user path in a report."""
+    if path is None:
+        return None
+    p = Path(path).resolve()
+    try:
+        return p.relative_to(ROOT).as_posix()
+    except ValueError:
+        return p.name
+
+
+def _strip_paths(o):
+    if isinstance(o, dict):
+        return {k: _strip_paths(v) for k, v in o.items()}
+    if isinstance(o, list):
+        return [_strip_paths(v) for v in o]
+    if isinstance(o, Path) or (isinstance(o, str) and (":\\" in o or ":/" in o or o.startswith("/"))
+                               and Path(o).suffix):
+        return rel_path(o)
+    return o
+
+
 def summary(res) -> dict:
     if not res.ok:
         return {"verdict": "REGISTRATION_FAILED", "counts": {}, "n_parts": len(res.case.parts), "n_checked": 0,
@@ -53,7 +79,8 @@ def summary(res) -> dict:
     rs = res.results()
     counts: dict[str, int] = {}
     for r in rs:
-        counts[r.status] = counts.get(r.status, 0) + 1
+        k = "PRESENT_LOCATION_NOT_CHECKED" if r.status == "PRESENT" else r.status
+        counts[k] = counts.get(k, 0) + 1
     nv = sum(1 for r in res.rois if not r.visible)
     if nv:
         counts["NOT_VISIBLE"] = nv
@@ -140,20 +167,27 @@ def build_report(res) -> dict:
         "schema_version": SCHEMA_VERSION,
         "metadata": {
             "tool": "vizexpert", "created": _dt.datetime.now().isoformat(timespec="seconds"),
-            "case_name": res.case.name, "image": str(res.image_path), "image_size": list(res.real_bgr.shape[:2]),
-            "cad": str(res.case.paths["cad"]), "mask": str(res.case.paths["mask"]),
-            "parts_json": str(res.case.paths["parts_json"]), "json_key": res.case.json_key,
-            "reference": str(res.reference_path) if res.reference_path else None, "mode": res.mode,
+            "case_name": res.case.name, "image": rel_path(res.image_path), "image_size": list(res.real_bgr.shape[:2]),
+            "cad": rel_path(res.case.paths["cad"]), "mask": rel_path(res.case.paths["mask"]),
+            "parts_json": rel_path(res.case.paths["parts_json"]), "json_key": res.case.json_key,
+            "reference": rel_path(res.reference_path), "mode": res.mode,
             "s2_dinov2": bool(res.s2_used),
             "runtime_s": {k: round(v, 1) for k, v in res.timings.items()},
         },
-        "config": _jsonable({k: v for k, v in res.cfg.items() if k != "data"}),
+        "config": _strip_paths(_jsonable({k: v for k, v in res.cfg.items() if k != "data"})),
         "registration": {
             "gate": reg.gate, "method": reg.method, "edge_rmse_px": _n(reg.edge_rmse, 2),
-            "edge_coverage": _n(reg.edge_coverage, 3), "n_matches": int(reg.n_matches),
-            "n_inliers": int(reg.n_inliers), "inlier_rmse_px": _n(reg.inlier_rmse, 2),
-            "messages": list(reg.messages), "H": [[float(v) for v in row] for row in reg.H],
+            "edge_coverage": _n(reg.edge_coverage, 3),
+            # H maps CAD to the analysed image (image_size): the photo itself, or the photo turned
+            # upright when the camera was rotated (rotation_path rot90x*/warp)
+            "messages": list(reg.messages) + ([f"analysed turned upright ({reg.rotation_path}): image_size, H and "
+                                               f"part coordinates refer to the upright photo"]
+                                              if reg.rotation_path not in ("off", "identity", "failed", None) else []),
+            "H": [[float(v) for v in row] for row in (res.analysis_H if res.analysis_H is not None else reg.H)],
             "seconds": round(float(reg.seconds), 1), "from_cache": bool(res.registration_cached),
+            # global in-plane rotation of the photo vs the CAD (camera rotated); part angles are relative
+            # to the registered frame, i.e. this rotation is already subtracted from them
+            "rotation_deg": _n(reg.rotation_deg, 2), "rotation_path": reg.rotation_path,
         },
         "scale": {
             "mm_per_px": _n(loc["mm_per_px_used"], 5) if loc else None, "approximate": True,
@@ -168,6 +202,11 @@ def build_report(res) -> dict:
         },
         "summary": summary(res),
         "parts": part_records(res),
+        # information only: never used by the gate, the statuses or the summary
+        "debug": {"registration": {"n_matches": int(reg.n_matches), "n_inliers": int(reg.n_inliers),
+                                   "inlier_rmse_px": _n(reg.inlier_rmse, 2),
+                                   "note": "guided-SIFT correspondences consistent with the final H; "
+                                           "information only, not used by the gate or any status"}},
     }
     validate(doc)
     return doc

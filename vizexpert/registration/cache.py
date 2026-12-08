@@ -15,7 +15,7 @@ import numpy as np
 
 from vizexpert.registration.register import RegistrationResult, register
 
-CACHE_VERSION = "reg-v1"
+CACHE_VERSION = "reg-v2"   # v2: rotation search fields (rotation_info.G)
 
 
 def cache_key(cad_bgr: np.ndarray, labels: np.ndarray, real_bgr: np.ndarray, cfg: dict) -> str:
@@ -33,7 +33,8 @@ def _to_json(r: RegistrationResult) -> dict:
             "n_inliers": r.n_inliers, "inlier_rmse": r.inlier_rmse, "edge_rmse": r.edge_rmse,
             "edge_coverage": r.edge_coverage, "edge_rmse_plain": r.edge_rmse_plain,
             "edge_rmse_all_parts": r.edge_rmse_all_parts, "sanity_ok": r.sanity_ok, "messages": r.messages,
-            "anchors": r.anchors, "seconds": r.seconds}
+            "anchors": r.anchors, "seconds": r.seconds, "rotation_deg": r.rotation_deg,
+            "rotation_path": r.rotation_path, "rotation_info": r.rotation_info}
 
 
 def _from_json(d: dict) -> RegistrationResult:
@@ -42,14 +43,23 @@ def _from_json(d: dict) -> RegistrationResult:
         n_inliers=d["n_inliers"], inlier_rmse=d["inlier_rmse"], edge_rmse=d["edge_rmse"],
         edge_coverage=d["edge_coverage"], edge_rmse_plain=d["edge_rmse_plain"],
         edge_rmse_all_parts=d["edge_rmse_all_parts"], sanity_ok=d["sanity_ok"], messages=list(d["messages"]),
-        candidates=[], anchors=list(d["anchors"]), seconds=d["seconds"])
+        candidates=[], anchors=list(d["anchors"]), seconds=d["seconds"], rotation_deg=d.get("rotation_deg"),
+        rotation_path=d.get("rotation_path", "off"), rotation_info=d.get("rotation_info"))
+
+
+def _register(cad_bgr, labels, real_bgr, cfg) -> RegistrationResult:
+    """The frozen registration, wrapped by the in-plane rotation search when enabled."""
+    if cfg.get("rotation_search", False):
+        from vizexpert.registration.rotation import register_any_rotation
+        return register_any_rotation(cad_bgr, labels, real_bgr, cfg)
+    return register(cad_bgr, labels, real_bgr, cfg)
 
 
 def register_cached(cad_bgr: np.ndarray, labels: np.ndarray, real_bgr: np.ndarray, cfg: dict,
                     cache_dir: str | Path | None) -> tuple[RegistrationResult, bool]:
     """(result, from_cache). With cache_dir None, always registers."""
     if cache_dir is None:
-        return register(cad_bgr, labels, real_bgr, cfg), False
+        return _register(cad_bgr, labels, real_bgr, cfg), False
     cache_dir = Path(cache_dir)
     f = cache_dir / f"{cache_key(cad_bgr, labels, real_bgr, cfg)}.json"
     if f.exists():
@@ -57,7 +67,7 @@ def register_cached(cad_bgr: np.ndarray, labels: np.ndarray, real_bgr: np.ndarra
             return _from_json(json.loads(f.read_text(encoding="utf-8"))), True
         except (ValueError, KeyError):
             pass                                   # corrupt entry: recompute
-    r = register(cad_bgr, labels, real_bgr, cfg)
+    r = _register(cad_bgr, labels, real_bgr, cfg)
     cache_dir.mkdir(parents=True, exist_ok=True)
     f.write_text(json.dumps(_to_json(r)), encoding="utf-8")
     return r, False

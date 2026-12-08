@@ -188,14 +188,33 @@ def test_case2_bg00_location():
     assert r["mm_per_px"] == pytest.approx(0.12, rel=0.1)          # 13 mm across flats
 
 
+@pytest.fixture(scope="module")
+def case1_phase4():
+    return dict(_phase4("case1"))
+
+
 @needs_data
 @pytest.mark.data
 @pytest.mark.slow
-def test_case1_location():
-    res = dict(_phase4("case1"))
+def test_case1_location(case1_phase4):
+    res = case1_phase4
     bg = res["BG_00.png"]
     _check_bg00(bg)
     assert bg["model"].kind == "similarity"
     # no part of the provided photos is SHIFTED / WRONG_SIZE
     for name, r in res.items():
         assert not [x for x in r["results"] if x.status in (SHIFTED, WRONG_SIZE)], name
+
+
+@needs_data
+@pytest.mark.data
+@pytest.mark.slow
+@pytest.mark.xfail(strict=True, reason="pasted stack is resampled/rotated; locator not reliable on edited artefacts; "
+                                       "status is ANOMALY regardless")
+def test_testimage2_shift_matches_phase1(case1_phase4):
+    """Phase 1 measured the edited stack's real-to-real shift (washer 9.6 px, nut 13.4 px)."""
+    bg = {x.stencil: x for x in case1_phase4["BG_00.png"]["results"]}
+    t2 = {x.stencil: x for x in case1_phase4["BG_00_TestImage2.png"]["results"]}
+    for st, ref in ((10, 9.6), (24, 13.4)):
+        d = np.hypot(t2[st].dx - bg[st].dx, t2[st].dy - bg[st].dy)
+        assert abs(d - ref) <= 3.0, (st, d, ref)

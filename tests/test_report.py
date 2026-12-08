@@ -37,15 +37,15 @@ def _doc():
                          "cad": "c", "mask": "m", "parts_json": "j", "json_key": "k", "reference": None,
                          "mode": "cad_only", "s2_dinov2": False, "runtime_s": {}},
             "config": {}, "registration": {"gate": "PASS", "method": "m", "edge_rmse_px": 1.0, "edge_coverage": 0.5,
-                                           "n_matches": 1, "n_inliers": 1, "inlier_rmse_px": None, "messages": [],
+                                           "messages": [],
                                            "H": [[1.0, 0, 0], [0, 1.0, 0], [0, 0, 1.0]], "seconds": 1.0,
-                                           "from_cache": False},
+                                           "from_cache": False, "rotation_deg": 0.0, "rotation_path": "identity"},
             "scale": {"mm_per_px": 0.1, "approximate": True, "note": MM_NOTE, "across_flats_mm": 16,
                       "reference_stencils": [5], "measured_across_flats_px": {}},
             "parallax": {"model": "none", "params": [], "fitted_on": []},
             "summary": {"verdict": "ALL_OK", "counts": {"OK": 1}, "n_parts": 1, "n_checked": 1, "defects": [],
                         "review": []},
-            "parts": [_part()]}
+            "parts": [_part()], "debug": {}}
 
 
 def test_schema_accepts_valid_report():
@@ -106,6 +106,12 @@ def test_cli_case2_end_to_end(tmp_path):
     assert st[28]["status"] == "OK" and st[29]["status"] == "OK"
     assert st[15]["status"] == "PRESENT" and st[15]["location_status"] == "NOT_ASSESSED"
     assert doc["summary"]["verdict"] == "DEFECTS_FOUND" and doc["scale"]["approximate"] is True
+    assert doc["summary"]["counts"]["PRESENT_LOCATION_NOT_CHECKED"] == 2 and "PRESENT" not in doc["summary"]["counts"]
+    assert "n_inliers" not in doc["registration"] and "n_inliers" in doc["debug"]["registration"]
+    # no absolute user paths anywhere in the report
+    text = json.dumps(doc)
+    assert str(ROOT) not in text and str(ROOT).replace("\\", "\\\\") not in text and "Users" not in text
+    assert doc["metadata"]["image"] == "data/AI_sample_CAD/TestCase2/BG_00.png"
     assert sum(p["status"] == "NOT_VISIBLE" for p in doc["parts"]) == 24
     lines = (d / "report.csv").read_text(encoding="utf-8").splitlines()
     assert lines[0] == f"# {MM_NOTE}"

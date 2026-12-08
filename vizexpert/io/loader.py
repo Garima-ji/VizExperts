@@ -36,14 +36,41 @@ class CaseData:
     paths: dict = field(default_factory=dict)
 
 
+def exif_orientation(path: str | Path) -> int:
+    """EXIF orientation tag (1-8; 1 = as stored), read from the header only. 1 if absent/unreadable."""
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            return int(im.getexif().get(0x0112, 1) or 1)
+    except Exception:                                   # not an image PIL knows, no EXIF, Pillow missing
+        return 1
+
+
+def apply_exif_orientation(img: np.ndarray, path: str | Path) -> np.ndarray:
+    """Turn/flip a decoded image the way its EXIF orientation says (phone photos are often stored
+    sideways with orientation 6 or 8). Uses PIL's own transpose table (= ImageOps.exif_transpose)."""
+    o = exif_orientation(path)
+    if o in (1, 0) or o > 8:
+        return img
+    from PIL import Image
+    method = {2: Image.Transpose.FLIP_LEFT_RIGHT, 3: Image.Transpose.ROTATE_180, 4: Image.Transpose.FLIP_TOP_BOTTOM,
+              5: Image.Transpose.TRANSPOSE, 6: Image.Transpose.ROTATE_270, 7: Image.Transpose.TRANSVERSE,
+              8: Image.Transpose.ROTATE_90}[o]
+    if img.ndim == 3:                                    # PIL transposes per channel: do it channel-wise
+        return np.ascontiguousarray(np.stack([np.asarray(Image.fromarray(img[:, :, c]).transpose(method))
+                                              for c in range(img.shape[2])], 2))
+    return np.ascontiguousarray(np.asarray(Image.fromarray(img).transpose(method)))
+
+
 def read_image(path: str | Path) -> tuple[np.ndarray, np.ndarray | None]:
     """Return (BGR uint8 image, alpha channel or None)."""
     path = Path(path)
     # np.fromfile + imdecode handles non-ASCII Windows paths, unlike cv2.imread.
     buf = np.fromfile(str(path), dtype=np.uint8)
-    img = cv2.imdecode(buf, cv2.IMREAD_UNCHANGED)
+    img = cv2.imdecode(buf, cv2.IMREAD_UNCHANGED)        # UNCHANGED keeps alpha but ignores EXIF orientation
     if img is None:
         raise FileNotFoundError(f"Cannot read image: {path}")
+    img = apply_exif_orientation(img, path)
     if img.ndim == 2:
         return cv2.cvtColor(img, cv2.COLOR_GRAY2BGR), None
     if img.shape[2] == 4:

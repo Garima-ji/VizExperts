@@ -5,7 +5,8 @@ Order (first rule that fires wins):
   1. S0 emptiness >= t_empty                            -> MISSING  (looks like bare surface)
   2. hole signature AND S1 < hole_max_match            -> MISSING  (empty bolt hole)
   3. fused match = min over available signals of clip((S - lo) / (hi - lo), 0, 1), with
-     S1 (t_lo, t_hi) and S2 peer appearance (s2_lo, s2_hi):
+     S1 (t_lo, t_hi) and S2 peer appearance (s2_lo, s2_hi); `anomaly_signals` picks them
+     (frozen v2: S2 only; a part without peers is then PRESENT):
        fused >= 1 (every signal at or above its hi)     -> PRESENT
        fused <= 0 (some signal at or below its lo)      -> ANOMALY
        otherwise                                        -> UNCERTAIN
@@ -47,10 +48,15 @@ def _norm(v: float, lo: float, hi: float) -> float:
 
 
 def fused_match(s: PartSignals, cfg: dict) -> float:
-    m = [_norm(s.s1, cfg["t_lo"], cfg["t_hi"])]
-    if s.s2 is not None and np.isfinite(s.s2):
+    """min over the appearance signals in `anomaly_signals` (v1: S1 and S2; v2: S2 only, S1 then
+    serves only the hole rule). NaN when none is available (v2: a part without peers)."""
+    use = cfg.get("anomaly_signals", ["s1", "s2"])
+    m = []
+    if "s1" in use:
+        m.append(_norm(s.s1, cfg["t_lo"], cfg["t_hi"]))
+    if "s2" in use and s.s2 is not None and np.isfinite(s.s2):
         m.append(_norm(s.s2, cfg["s2_lo"], cfg["s2_hi"]))
-    return float(min(m))
+    return float(min(m)) if m else float("nan")
 
 
 def decide(s: PartSignals, cfg: dict) -> tuple[str, str, float]:
@@ -63,6 +69,8 @@ def decide(s: PartSignals, cfg: dict) -> tuple[str, str, float]:
         return MISSING, f"region looks like bare surface (S0 {s.s0:.2f} >= {cfg['t_empty']})", fused
     if s.hole and s.s1 < cfg["hole_max_match"]:
         return MISSING, f"empty hole ({s.hole_detail}) and low edge match (S1 {s.s1:.2f})", fused
+    if not np.isfinite(fused):
+        return PRESENT, "occupied (not bare surface, no hole); no appearance check: fewer than 2 peers", fused
     if fused >= 1.0:
         return PRESENT, f"matches (S1 {s.s1:.2f}{s2txt})", fused
     if fused <= 0.0:

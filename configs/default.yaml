@@ -42,6 +42,15 @@ registration:                # Phase 1
   # coarse silhouette search (initialisation for ECC when the photo is far from identity):
   # masked CAD gradient template matched over a rotation x scale grid at very low resolution
   coarse_enabled: true
+  # in-plane rotation support (vizexpert/registration/rotation.py): camera rotated by any angle
+  rotation_search: true        # 0/90/180/270 + +-45 deg hypotheses, then the registration below on the upright photo
+  rotation_half_range_deg: 45
+  rotation_step_deg: 3
+  rotation_score_cap_px: 12    # orientation-aware edge score: all CAD outlines (box + slots + hardware)
+  rotation_score_step: 6
+  rotation_ambiguity_margin: 0.15  # runner-up hypothesis (> 20 deg away) within 15 % of the best -> FAILED.
+                               # Observed runner-up / best on the sample photos at 0-270, 30, -37 deg: <= 0.57
+  rotation_identity_deg: 8.0   # |rotation| <= this: photo used as is (= the frozen registration, bit-identical)
   coarse_scale: 0.0625
   coarse_angles_deg: [-8, 8, 2]        # start, stop, step
   coarse_scales: [0.86, 1.14, 0.04]    # start, stop, step
@@ -101,6 +110,12 @@ presence:                    # Phase 3 signals (vizexpert/presence/signals.py)
   peer_min_cad_sim: 0.80     # peers = parts whose CAD renders look alike (same type and view)
   peer_min_count: 2
   s2_child_margin_px: 12     # parts resting on a part are cut out of its region (+ this margin)
+  s2_child_sweep: true       # v2: cut the child's whole prism (hull of its base on the part and its
+                             # top face), not only its top face: the nut's sides stayed in washer 5's crop
+  signal_preblur_sigma: 1.0  # v2: mild Gaussian pre-blur of the photo (and reference) for S0 / S2 / S4;
+                             # S1, the hole test and the locator keep the original edges
+  anomaly_signals: [s2]      # v2: ANOMALY from S2 only (v1: [s1, s2]); S1 stays for the hole rule.
+                             # S1 measures CAD-outline support: scribbles add edges, so it rose on them
   # decision (vizexpert/presence/decision.py); hand-set from the sample photos, refit in Phase 6
   t_empty: 0.5               # S0 >= this -> MISSING
   hole_max_match: 0.5        # hole signature AND S1 below this -> MISSING
@@ -108,8 +123,10 @@ presence:                    # Phase 3 signals (vizexpert/presence/signals.py)
   # fused >= 1 -> PRESENT, fused <= 0 -> ANOMALY, else UNCERTAIN
   t_hi: 0.10                 # S1 edge match
   t_lo: 0.05
-  s2_hi: 0.65                # S2 peer appearance (DINOv2): OK parts >= 0.716 on the samples ...
-  s2_lo: 0.57                # ... required defect 0.479; between -> UNCERTAIN
+  s2_hi: 0.735               # S2 peer appearance (DINOv2), v2: set from OK-part scores ONLY (919 OK parts:
+  s2_lo: 0.626               # development seed 2026 incl. blur / JPEG / lighting / rotation variants + the
+                             # tuning set): lo = 0.5th percentile, hi = 2nd percentile; between -> UNCERTAIN.
+                             # (v1: 0.57 / 0.65, hand-set in the gap of the 5 provided photos)
   t_change: 0.35             # S4 (with reference) >= this escalates PRESENT -> ANOMALY
 
 symmetry:                    # rotational symmetry per part, by name pattern (case-insensitive regex)
@@ -126,7 +143,8 @@ locate:                      # Phase 4 local search (vizexpert/geometry/locate.p
   truncate_px: 6.0
   coarse_step_px: 3
   coarse_points: 200          # outline points scored by the ROI-wide grid (refinement uses all)
-  coarse_rot_step_deg: 6     # hex parts: coarse rotation sweep over -30..30
+  coarse_rot_step_deg: 6     # coarse rotation sweep step (hex parts: over -30..30). v2 tried 3 deg for hex
+                             # parts (hex_coarse_rot_step_deg); reverted in v3: nut 25 then locked 22 px off
   hex_rot_half_range_deg: 30
   rot_half_range_deg: 10     # parts without symmetry
   fine_rot_half_range_deg: 4
@@ -139,6 +157,8 @@ locate:                      # Phase 4 local search (vizexpert/geometry/locate.p
   refine_iters: 2
 
 status:                      # Phase 4
+  precedence: v2             # final status: MISSING > SHIFTED / WRONG_SIZE (confident location) >
+                             # ANOMALY > UNCERTAIN (v1: presence status first, location only if PRESENT)
   shift_k_reg: 3.0           # SHIFTED if shift > max(k_reg * reg_rmse, k_size * d_eq)
   shift_k_size: 0.25
   size_tolerance:            # WRONG_SIZE if |scale - 1| > tolerance for the part's symmetry class

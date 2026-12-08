@@ -1,0 +1,140 @@
+# FROZEN settings v2 (2026-12-08T23:34:44). Do not edit: evaluation checks this file against
+# frozen_v2.lock.json. Any change = a new version (python -m eval.freeze --version v2), re-evaluated.
+visibility: {min_visible_px: 2000, min_visible_frac: 0.0005, connectivity: 8}
+mask: {strict_channels: true}
+registration:
+  gate_pass_rmse_px: 5.0
+  gate_fail_rmse_px: 10.0
+  gate_pass_min_coverage: 0.45
+  gate_warn_min_coverage: 0.3
+  max_scale_change: 0.15
+  max_rotation_deg: 10.0
+  max_shift_frac: 0.1
+  work_scale: 0.5
+  clahe_clip: 2.0
+  clahe_tile: 8
+  cad_mask_dilate_px: 25
+  real_roi_margin: 0.15
+  sift_nfeatures: 20000
+  guided_radius_px: 40
+  guided_ratio: 0.8
+  ransac_thresh_px: 3.0
+  min_inliers: 15
+  consistency_px: 8.0
+  edge_blur_sigma: 1.5
+  edge_hi_percentile: 90
+  coarse_enabled: true
+  coarse_scale: 0.0625
+  coarse_angles_deg: [-8, 8, 2]
+  coarse_scales: [0.86, 1.14, 0.04]
+  coarse_top_k: 1
+  coarse_refine_scale: 0.125
+  ecc_enabled: true
+  ecc_scales: [0.25, 0.5]
+  ecc_iterations: 150
+  ecc_eps: 1.0e-06
+  ecc_blur_sigma: 2.0
+  qa_sample_step: 3
+  qa_trim_percentile: 90
+  qa_anchor_min_frac: 0.05
+  qa_oriented_scale: 0.5
+  qa_orientation_bins: 8
+  qa_cap_px: 10.0
+  icp_enabled: true
+  icp_top_k: 3
+  icp_radii_px: [30, 20, 14, 10, 7, 5, 5, 5]
+  icp_jitter_px: 15
+  icp_jitter_scale: 0.012
+  icp_jitter_rounds: 2
+roi: {pad_min_px: 40, pad_frac: 0.5}
+presence:
+  local_search_min_px: 20
+  local_search_frac: 0.15
+  local_search_max_px: 40
+  s4_max_px: 40000
+  core_erode_px: 3
+  ring_exclude_px: 15
+  ring_gap_min_px: 10
+  ring_gap_frac: 0.08
+  ring_width_min_px: 15
+  ring_width_frac: 0.2
+  ring_min_px: 300
+  s0_color_scale: 8.0
+  s0_ratio_scale: 0.5
+  hole_min_dark: 12
+  hole_dark_mads: 3.0
+  hole_min_circularity: 0.7
+  hole_diam_range: [0.25, 0.8]
+  hole_max_offset_frac: 0.3
+  s4_dilate_px: 10
+  s4_search_px: 6
+  s2_enabled: true
+  s2_model: dinov2_vits14
+  s2_crop_margin: 0.1
+  peer_min_cad_sim: 0.8
+  peer_min_count: 2
+  s2_child_margin_px: 12
+  s2_child_sweep: true
+  signal_preblur_sigma: 1.0
+  anomaly_signals: [s2]
+  t_empty: 0.5
+  hole_max_match: 0.5
+  t_hi: 0.1
+  t_lo: 0.05
+  s2_hi: 0.735
+  s2_lo: 0.626
+  t_change: 0.35
+symmetry:
+  patterns:
+  - [washer, circular]
+  - [nut, hex]
+  - [bolt, hex]
+  default: none
+  overrides: {}
+locate:
+  own_margin_min_px: 20
+  own_margin_frac: 0.15
+  truncate_px: 6.0
+  coarse_step_px: 3
+  coarse_points: 200
+  coarse_rot_step_deg: 6
+  hex_coarse_rot_step_deg: 3
+  hex_rot_half_range_deg: 30
+  rot_half_range_deg: 10
+  fine_rot_half_range_deg: 4
+  fine_rot_step_deg: 1
+  scale_range: [0.8, 1.25]
+  near_radius_min_px: 6
+  near_radius_frac: 0.08
+  shift_evidence_px: 0.5
+  scale_step: 0.025
+  refine_iters: 2
+status:
+  precedence: v2
+  shift_k_reg: 3.0
+  shift_k_size: 0.25
+  size_tolerance: {hex: 0.15, circular: 0.1, default: 0.1}
+  conf_min: 0.42
+  huber_px: 4.0
+  outlier_k: 2.5
+  min_parts_similarity: 4
+scale:
+  reference_stencils: []
+  across_flats_mm: null
+  note: mm values are approximate and valid only for parts on the front-face plane (perspective).
+device: auto
+cases:
+  case1:
+    front_face:
+      stencils: [6, 7, 8, 9, 10, 22, 23, 24, 25, 26]
+    scale:
+      reference_stencils: [22, 23, 24, 25, 26]
+      across_flats_mm: 16
+      note: mm values are approximate and valid only for parts on the front-face plane (perspective).
+  case2:
+    front_face:
+      stencils: [28, 29, 30, 31]
+    scale:
+      reference_stencils: [28, 29, 30, 31]
+      across_flats_mm: 13
+      note: mm values are approximate and valid only for parts on the front-face plane (perspective).
