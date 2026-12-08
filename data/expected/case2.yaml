@@ -6,3 +6,8 @@ visible_stencils: [2, 15, 19, 28, 29, 30, 31, 32]
 images:
   BG_00.png:
     non_ok: {30: MISSING, 31: MISSING}          # Bolts_M8_2, Bolts_M8_1: empty holes, must not be ANOMALY
+
+# Phase 2 ROI containment, BG_00: reviewed by eye on 2026-12-08
+# (outputs/phase2/case2_roi_tiles.png).
+roi_manual_review:
+  19: "inside; wide search locks onto the plate edge next to the bolt head"

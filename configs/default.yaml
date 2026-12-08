@@ -12,8 +12,15 @@ mask:
   strict_channels: true      # raise if green/blue channels are not all zero
 
 registration:                # Phase 1
-  gate_pass_rmse_px: 5.0     # < 5 px  -> pass
-  gate_fail_rmse_px: 10.0    # 5-10 px -> pass with warning; > 10 px -> REGISTRATION_FAILED
+  # Gate on the box/plate outline (orientation-matched edges):
+  #   PASS: edge RMSE < 5 px AND coverage >= gate_pass_min_coverage
+  #   WARN: edge RMSE <= 10 px AND coverage >= gate_warn_min_coverage
+  #   else, or failed sanity limits: REGISTRATION_FAILED
+  # coverage = share of outline points with a matching photo edge within 3 px.
+  gate_pass_rmse_px: 5.0
+  gate_fail_rmse_px: 10.0
+  gate_pass_min_coverage: 0.45
+  gate_warn_min_coverage: 0.30
   # sanity limits (local scale/rotation at the assembly centre, centre translation)
   max_scale_change: 0.15
   max_rotation_deg: 10.0
@@ -32,6 +39,14 @@ registration:                # Phase 1
   consistency_px: 8.0        # full res: a SIFT match "agrees" with the final H within this error
   edge_blur_sigma: 1.5
   edge_hi_percentile: 90
+  # coarse silhouette search (initialisation for ECC when the photo is far from identity):
+  # masked CAD gradient template matched over a rotation x scale grid at very low resolution
+  coarse_enabled: true
+  coarse_scale: 0.0625
+  coarse_angles_deg: [-8, 8, 2]        # start, stop, step
+  coarse_scales: [0.86, 1.14, 0.04]    # start, stop, step
+  coarse_top_k: 1             # distinct coarse poses kept (each gets edge-ICP); >1 did not help the hard combo
+  coarse_refine_scale: 0.125
   # ECC refinement on gradient-magnitude images
   ecc_enabled: true
   ecc_scales: [0.25, 0.5]
@@ -42,6 +57,29 @@ registration:                # Phase 1
   qa_sample_step: 3
   qa_trim_percentile: 90
   qa_anchor_min_frac: 0.05   # anchor parts (box, plate) used for edge RMSE: >= 5% of assembly area
+  # orientation-aware edge matching (QA metric + ICP); photo edges must run the same way as the outline
+  qa_oriented_scale: 0.5     # resolution of the orientation-binned edge index
+  qa_orientation_bins: 8     # match own bin +-1 -> about +-34 deg
+  qa_cap_px: 10.0            # unmatched / far points count as this distance
+  # edge-ICP refinement (point-to-line, affine update, shrinking radius) of the best candidates
+  icp_enabled: true
+  icp_top_k: 3
+  icp_radii_px: [30, 20, 14, 10, 7, 5, 5, 5]
+  icp_jitter_px: 15           # ICP restarts: shift the best result by +-this ...
+  icp_jitter_scale: 0.012     # ... or stretch it by +-this along x / y, re-run ICP, keep if better
+  icp_jitter_rounds: 2
+
+roi:                         # Phase 2
+  pad_min_px: 40             # padding on every side = max(pad_min_px, pad_frac * max(bbox w, h))
+  pad_frac: 0.5
+
+symmetry:                    # rotational symmetry per part, by name pattern (case-insensitive regex)
+  patterns:                  # first match wins
+    - [washer, circular]     # angle not reported
+    - [nut, hex]             # angle mod 60 deg, informational
+    - [bolt, hex]
+  default: none
+  overrides: {}              # {stencil: circular|hex|none}
 
 status:                      # Phase 4
   shift_k_reg: 3.0           # SHIFTED if shift > max(k_reg * reg_rmse, k_size * d_eq)

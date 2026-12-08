@@ -29,3 +29,5 @@ desktop.ini
 
 # Local secrets
 .env
+
+IMPLEMENTATION_PLAN.md

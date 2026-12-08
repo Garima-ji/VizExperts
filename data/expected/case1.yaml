@@ -12,8 +12,18 @@ images:
     non_ok: {10: MISSING, 24: MISSING}          # large_washer_1, hex nut .021 painted over
   BG_00_TestImage2.png:
     non_ok: {10: ANOMALY, 24: ANOMALY}          # stack rotated 70.5 deg cw, resampled, halo
-    # Phase 1 (real-to-real rigid fit): washer shift 9.9 px, nut 13.1 px vs SHIFTED
-    # thresholds 44.0 / 50.4 px -> not SHIFTED; "changed in place" -> ANOMALY.
-    measured_shift_px: {10: 9.9, 24: 13.1}
+    # Phase 1 (real-to-real rigid fit): washer shift 9.6 px, nut 13.4 px vs SHIFTED
+    # thresholds 43.2 / 49.5 px -> not SHIFTED; "changed in place" -> ANOMALY.
+    measured_shift_px: {10: 9.6, 24: 13.4}
   BG_00_TestImage3.png:
     non_ok: {25: ANOMALY}                       # hex nut .017 scribbled; washer_4 (7) stays OK
+
+# Phase 2 ROI containment, BG_00: parts the automatic locator cannot place reliably,
+# reviewed by eye on 2026-12-08 (outputs/phase2/case1_roi_tiles.png). All are inside
+# their padded ROI with the real part within ~25 px of the projected outline.
+roi_manual_review:
+  7: "inside; weak edges inside ROI, wide search jumps to the box corner"
+  9: "inside; washer rim faint against the plate (weak support)"
+  25: "inside; weak support, circle fit rejected"
+  26: "inside; weak support, wide search jumps to the plate edge below"
+  32: "inside; wide search locks onto the neighbouring nut to the right"

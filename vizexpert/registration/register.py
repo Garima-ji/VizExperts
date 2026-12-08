@@ -1,8 +1,9 @@
 """CAD -> real registration: coarse-to-fine candidates, selection, QA gate.
 
 Flow
-1. Coarse: ECC on gradient-magnitude images from identity (views are near-aligned),
-   masked to the CAD assembly. Falls back to identity if ECC fails or is not sane.
+1. Coarse: ECC on gradient-magnitude images, masked to the CAD assembly, started both
+   from identity (views are near-aligned) and from a coarse silhouette search over
+   rotation x scale x translation (for photos far from identity).
 2. Fine: SIFT guided by the coarse estimate (photo keypoints searched only near each
    CAD keypoint's predicted position) on two domain-invariant views (CLAHE gray, blurred
    edges) and on both pooled; MAGSAC homography per view.
@@ -15,7 +16,8 @@ QA metrics
   Small parts are excluded because their deviation from CAD is what Phase 4 measures.
 - edge_rmse_all_parts: same over every part outline (informational).
 - n_matches / n_inliers / inlier_rmse: pooled guided-SIFT correspondences, how many agree
-  with the FINAL H within consistency_px, and their RMSE (an independent check of H).
+  with the FINAL H within consistency_px, and their RMSE. INFORMATION ONLY: never used
+  by the gate or the SHIFTED threshold (edge_rmse is "the RMSE" everywhere).
 Gate: edge_rmse < pass -> PASS; <= fail -> WARN; else, or no sane candidate -> REGISTRATION_FAILED.
 """
 
@@ -29,7 +31,9 @@ import numpy as np
 
 from vizexpert.registration import homography as hg
 from vizexpert.registration import preprocess as pp
+from vizexpert.registration.coarse import coarse_candidates
 from vizexpert.registration.keypoints import guided_sift_matches
+from vizexpert.registration.oriented import OrientedEdges, boundary_normals, icp_refine, oriented_qa
 from vizexpert.registration.quality import (anchor_labels, edge_distance_map, edge_rmse, label_boundary_points,
                                             reprojection_rmse)
 
@@ -43,8 +47,10 @@ class Candidate:
     n_matches: int = 0
     n_inliers: int = 0
     inlier_rmse: float | None = None
-    edge_rmse: float | None = None
-    edge_rmse_all_parts: float | None = None
+    edge_rmse: float | None = None             # oriented, anchor outline (the gate metric)
+    edge_coverage: float | None = None
+    edge_rmse_plain: float | None = None       # non-oriented, anchor outline (info)
+    edge_rmse_all_parts: float | None = None   # non-oriented, every part outline (info)
     sanity_ok: bool = False
     sanity_msgs: list[str] = field(default_factory=list)
     sanity_stats: dict = field(default_factory=dict)
@@ -63,6 +69,8 @@ class RegistrationResult:
     n_inliers: int
     inlier_rmse: float | None
     edge_rmse: float
+    edge_coverage: float | None
+    edge_rmse_plain: float | None
     edge_rmse_all_parts: float | None
     sanity_ok: bool
     messages: list[str]
@@ -84,16 +92,23 @@ class RegistrationResult:
         return {
             "method": self.method, "gate": self.gate, "n_matches": self.n_matches,
             "n_inliers": self.n_inliers, "inlier_rmse_px": self.inlier_rmse, "edge_rmse_px": self.edge_rmse,
+            "edge_coverage": self.edge_coverage, "edge_rmse_plain_px": self.edge_rmse_plain,
             "edge_rmse_all_parts_px": self.edge_rmse_all_parts, "anchor_stencils": self.anchors,
             "sanity_ok": self.sanity_ok, "messages": self.messages, "seconds": round(self.seconds, 2),
             "H": np.round(self.H, 8).tolist(), "candidates": [cand(c) for c in self.candidates],
         }
 
 
-def gate_for(edge: float, sane: bool, cfg: dict) -> str:
+def gate_for(edge: float, sane: bool, cfg: dict, coverage: float | None = None) -> str:
+    """PASS: rmse < pass AND coverage >= cov_pass. WARN: rmse <= fail AND coverage >= cov_warn.
+    Otherwise (or failed sanity limits) REGISTRATION_FAILED. coverage=None skips the coverage test."""
     if not sane or not np.isfinite(edge) or edge > cfg["gate_fail_rmse_px"]:
         return GATE_FAIL
-    return GATE_PASS if edge < cfg["gate_pass_rmse_px"] else GATE_WARN
+    if coverage is not None and coverage < cfg.get("gate_warn_min_coverage", 0.0):
+        return GATE_FAIL
+    if edge < cfg["gate_pass_rmse_px"] and (coverage is None or coverage >= cfg.get("gate_pass_min_coverage", 0.0)):
+        return GATE_PASS
+    return GATE_WARN
 
 
 def register(cad_bgr: np.ndarray, labels: np.ndarray, real_bgr: np.ndarray, cfg: dict) -> RegistrationResult:
@@ -117,10 +132,14 @@ def register(cad_bgr: np.ndarray, labels: np.ndarray, real_bgr: np.ndarray, cfg:
     mx, my = m * (x1 - x0), m * (y1 - y0)
     real_mask[max(0, int(y0 - my)):int(y1 + my) + 1, max(0, int(x0 - mx)):int(x1 + mx) + 1] = 255
 
-    # QA support (full resolution).
+    # QA support: anchor outline points + normals, orientation-binned photo edges (half res),
+    # and the plain distance map for the informational metrics.
     anchors = anchor_labels(labels, cfg["qa_anchor_min_frac"])
     anchor_pts = label_boundary_points(labels, cfg["qa_sample_step"], only_labels=anchors)
+    anchor_nrm = boundary_normals(labels, anchor_pts, anchors)
     all_pts = label_boundary_points(labels, cfg["qa_sample_step"])
+    oedges = OrientedEdges(real_g, cfg["qa_oriented_scale"], cfg["qa_orientation_bins"], cfg["edge_blur_sigma"],
+                           cfg["edge_hi_percentile"])
     dist = edge_distance_map(pp.auto_canny(real_g, cfg["edge_blur_sigma"], cfg["edge_hi_percentile"]))
     trim = cfg["qa_trim_percentile"]
 
@@ -129,7 +148,9 @@ def register(cad_bgr: np.ndarray, labels: np.ndarray, real_bgr: np.ndarray, cfg:
             return c
         c.sanity_ok, c.sanity_msgs, c.sanity_stats = hg.check_sanity(
             c.H, quad, diag, cfg["max_scale_change"], cfg["max_rotation_deg"], cfg["max_shift_frac"])
-        c.edge_rmse = edge_rmse(c.H, anchor_pts, dist, trim)
+        qa = oriented_qa(c.H, anchor_pts, anchor_nrm, oedges, cfg["qa_cap_px"], trim)
+        c.edge_rmse, c.edge_coverage = qa.rmse, qa.coverage
+        c.edge_rmse_plain = edge_rmse(c.H, anchor_pts, dist, trim)
         c.edge_rmse_all_parts = edge_rmse(c.H, all_pts, dist, trim)
         if c._pa is not None and len(c._pa):
             c.inlier_rmse = reprojection_rmse(c.H, c._pa, c._pb)
@@ -150,12 +171,24 @@ def register(cad_bgr: np.ndarray, labels: np.ndarray, real_bgr: np.ndarray, cfg:
         return [c for c in cs if c.H is not None and c.sanity_ok and c.edge_rmse is not None
                 and np.isfinite(c.edge_rmse)]
 
+    def rank(c: Candidate):
+        """Best first: highest coverage, then lowest residual."""
+        return (-round(c.edge_coverage, 3), c.edge_rmse)
+
     candidates: list[Candidate] = [evaluate(Candidate("identity", H=np.eye(3)))]
 
-    # 1. coarse
+    # 1. coarse: ECC from identity, and ECC from a coarse silhouette search (large offsets)
     if cfg.get("ecc_enabled", True):
         candidates.append(ecc_from(np.eye(3), "ecc"))
-    coarse = min(sane(candidates), key=lambda c: c.edge_rmse, default=candidates[0])
+    if cfg.get("coarse_enabled", True):
+        for i, cs in enumerate(coarse_candidates(cad_g, real_g, cad_mask, cfg)):
+            name = "coarse-silhouette" if i == 0 else f"coarse-silhouette-{i + 1}"
+            cc = evaluate(Candidate(name, H=cs["H"]))
+            cc.ecc_cc = cs["score"]
+            candidates.append(cc)
+            if i == 0 and cfg.get("ecc_enabled", True):
+                candidates.append(ecc_from(cs["H"], "coarse-silhouette+ecc"))
+    coarse = min(sane(candidates), key=rank, default=candidates[0])
 
     # 2. fine: guided SIFT around the coarse estimate (work scale)
     S = np.diag([s, s, 1.0])
@@ -187,22 +220,59 @@ def register(cad_bgr: np.ndarray, labels: np.ndarray, real_bgr: np.ndarray, cfg:
     candidates += guided
 
     # 3. ECC refinement of the best guided candidate
-    best_guided = min(sane(guided), key=lambda c: c.edge_rmse, default=None)
+    best_guided = min(sane(guided), key=rank, default=None)
     if cfg.get("ecc_enabled", True) and best_guided is not None:
         candidates.append(ecc_from(best_guided.H, best_guided.name + "+ecc", best_guided))
 
-    # 4. select
+    # 4. edge-ICP refinement (orientation-matched anchor outline) of the best few candidates
+    if cfg.get("icp_enabled", True):
+        top = sorted(sane(candidates), key=rank)[:cfg["icp_top_k"]]
+        top += [c for c in sane(candidates) if c.name.startswith("coarse-silhouette-") and c not in top]
+        for base in top:
+            c = Candidate(base.name + "+icp", n_matches=base.n_matches, n_inliers=base.n_inliers)
+            c.H = icp_refine(base.H, anchor_pts, anchor_nrm, oedges, tuple(cfg["icp_radii_px"]))
+            c._pa, c._pb = base._pa, base._pb
+            candidates.append(evaluate(c))
+
+        # 4b. ICP restarts from jittered starts around the best ICP result (escapes local minima,
+        # e.g. a box outline locked ~20 px off along one axis). Repeated while it keeps improving.
+        jp, js = float(cfg.get("icp_jitter_px", 15)), float(cfg.get("icp_jitter_scale", 0.012))
+        rounds = int(cfg.get("icp_jitter_rounds", 2))
+        jitters = [(jp, 0, 1, 1), (-jp, 0, 1, 1), (0, jp, 1, 1), (0, -jp, 1, 1),
+                   (0, 0, 1 + js, 1), (0, 0, 1 - js, 1), (0, 0, 1, 1 + js), (0, 0, 1, 1 - js)]
+        for _ in range(rounds if jp > 0 or js > 0 else 0):
+            icp_ok = [c for c in sane(candidates) if c.name.endswith("+icp")]
+            if not icp_ok:
+                break
+            base = min(icp_ok, key=rank)
+            cx, cy = hg.warp_points(base.H, anchor_pts).mean(0)
+            improved = False
+            for dx, dy, sx, sy in jitters:
+                T = np.array([[sx, 0, cx * (1 - sx) + dx], [0, sy, cy * (1 - sy) + dy], [0, 0, 1.0]])
+                c = Candidate(base.name.removesuffix("+icp") + "+jitter+icp", n_matches=base.n_matches,
+                              n_inliers=base.n_inliers)
+                c.H = icp_refine(T @ base.H, anchor_pts, anchor_nrm, oedges, tuple(cfg["icp_radii_px"]))
+                c._pa, c._pb = base._pa, base._pb
+                c = evaluate(c)
+                if c.H is not None and c.sanity_ok and rank(c) < rank(base):
+                    candidates.append(c)
+                    improved = True
+            if not improved:
+                break
+
+    # 5. select
     messages: list[str] = []
     ok = sane(candidates)
     if ok:
-        best = min(ok, key=lambda c: c.edge_rmse)
+        best = min(ok, key=rank)
     else:
         best = candidates[0]
         messages.append("no candidate passed the sanity limits; identity used")
-    gate = gate_for(best.edge_rmse if best.edge_rmse is not None else np.inf, best.sanity_ok, cfg)
+    gate = gate_for(best.edge_rmse if best.edge_rmse is not None else np.inf, best.sanity_ok, cfg, best.edge_coverage)
     if gate == GATE_WARN:
-        messages.append(f"edge RMSE {best.edge_rmse:.2f}px between {cfg['gate_pass_rmse_px']} and "
-                        f"{cfg['gate_fail_rmse_px']}px: pass with warning")
+        messages.append(f"edge RMSE {best.edge_rmse:.2f}px / coverage {best.edge_coverage:.2f} below PASS "
+                        f"(< {cfg['gate_pass_rmse_px']}px and >= {cfg.get('gate_pass_min_coverage', 0)}): "
+                        f"pass with warning")
     if gate == GATE_FAIL:
         messages.append("registration failed: per-part statuses will not be produced")
     messages += best.sanity_msgs
@@ -222,7 +292,8 @@ def register(cad_bgr: np.ndarray, labels: np.ndarray, real_bgr: np.ndarray, cfg:
 
     return RegistrationResult(
         H=best.H, method=best.name, gate=gate, n_matches=n_m, n_inliers=n_i, inlier_rmse=inl_rmse,
-        edge_rmse=float(best.edge_rmse), edge_rmse_all_parts=best.edge_rmse_all_parts,
+        edge_rmse=float(best.edge_rmse), edge_coverage=best.edge_coverage, edge_rmse_plain=best.edge_rmse_plain,
+        edge_rmse_all_parts=best.edge_rmse_all_parts,
         sanity_ok=best.sanity_ok, messages=messages, candidates=candidates, anchors=sorted(anchors),
         seconds=time.perf_counter() - t0, inlier_pts_cad=pa_rep, inlier_pts_real=pb_rep,
     )

@@ -13,7 +13,7 @@ The full design, decisions and phase plan are in [IMPLEMENTATION_PLAN.md](IMPLEM
 |---|---|---|
 | 0 | Environment, data loader, visibility rule | ✅ done |
 | 1 | CAD → photo registration + QA gate; TestImage2 ground truth | ✅ done |
-| 2 | Per-part regions in the photo | next |
+| 2 | Per-part regions in the photo; registration robustness | ✅ done (awaiting review) |
 | 3 | Presence / MISSING / ANOMALY (PS1) | planned |
 | 4 | Location & size (PS2) | planned |
 | 5 | Reports, overlays, CLI | planned |
@@ -23,8 +23,24 @@ The full design, decisions and phase plan are in [IMPLEMENTATION_PLAN.md](IMPLEM
 ### Results so far
 
 - **Visibility:** a part is checked only if its largest connected mask region is at least 2,000 px. Case 1 has 14 checkable parts and 18 not visible; case 2 has 8 checkable and 24 not visible.
-- **Registration:** coarse-to-fine ECC alignment on gradient images. All 5 photos pass the gate, with box/plate edge RMSE of 4.3–4.4 px in case 1 and 2.6 px in case 2. The four case-1 photos give the same homography to within 0.51 px.
-- **TestImage2:** the edited stack is rotated 70.5° about its own centre. The washer moves 9.9 px and the nut 13.1 px, below the SHIFTED thresholds of 44 and 50 px, so the expected status is ANOMALY.
+- **Registration:** coarse silhouette search + ECC + orientation-aware edge-ICP (with restarts). All 5 photos pass the gate, with box/plate edge RMSE of 2.3 px in case 1 and 1.8 px in case 2. The four case-1 photos give the same homography to within 1.7 px.
+- **Robustness:** perturbing the good photo (±200 px, ±5°, ±10 %, combinations) either recovers it (case 1: ≤ 3.8 px part error) or returns `REGISTRATION_FAILED`. One borderline case remains: case 2 shifted by 200 px passes with a 10.0 px error, right at the 10 px tolerance.
+- **Part regions:** every checkable part in both good photos lies inside its padded region.
+- **TestImage2:** the edited stack is rotated about 70.5° about its own centre. The washer moves about 10 px and the nut 13 px, below the SHIFTED thresholds of 43 and 50 px, so the expected status is ANOMALY.
+
+### Why CAD-only mode can't flag TestImage2
+
+In `BG_00_TestImage2.png` the top-right washer + nut stack was cut out, **rotated 70.5° about its own centre** and pasted back. The parts did not move: their centres shift by only 10 and 13 px, far below the SHIFTED thresholds.
+
+Comparing the photo with the CAD alone, this is indistinguishable from a correctly assembled part:
+
+- **The washer is rotationally symmetric.** A rotated washer looks exactly like an unrotated one.
+- **A hex nut repeats every 60°.** 70.5° is the same as 10.5°, and a nut can legitimately sit at any angle on its bolt, so the CAD says nothing about its rotation.
+- **The CAD doesn't model the real nut's markings.** The embossed "PAYAL" text that betrays the rotation isn't in the CAD.
+
+The only evidence of the edit is in the pixels: the resampling blockiness and the dark halo. Those are editing artefacts, not assembly defects. So without a reference photo, the pipeline may report this stack as OK or ANOMALY, and both are accepted.
+
+When a **known-good reference photo** of the same assembly is supplied, the optional reference-change signal (S4) compares the two photos inside each part's region. It sees that the stack's appearance changed, and escalates the parts to ANOMALY, which is then required. S4 can only escalate PRESENT → ANOMALY. It never decides MISSING or OK on its own, so the primary decision is always CAD vs photo.
 
 ## Setup
 
@@ -67,6 +83,10 @@ python -m vizexpert.parts.spec --config configs/case2.yaml --preview outputs/pha
 # Phase 1: registration QA for all 5 photos, overlays, H consistency, TestImage2 measurement
 python -m eval.phase1_registration          # writes outputs/phase1/
 
+# Phase 2: per-part ROIs + containment check; registration perturbation test (~15 min)
+python -m eval.phase2_rois                  # writes outputs/phase2/
+python -m eval.registration_perturbation    # writes outputs/phase2/registration_perturbation.json
+
 # Tests (tests that need the sample data are skipped if it is missing)
 python -m pytest -q
 ```
@@ -80,7 +100,9 @@ vizexpert/            core library (used by the CLI, notebook and app)
 ├── config.py         YAML loading with `extends`
 ├── io/loader.py      images, mask decoding (red channel), parts JSON (key resolution)
 ├── parts/spec.py     largest-component part regions, visibility rule
-├── registration/     preprocessing, guided SIFT, homography + ECC, QA, gate
+├── parts/roi.py      CAD parts projected into the photo, padded ROIs, symmetry class
+├── geometry/search.py local part search (oriented edge template)
+├── registration/     coarse silhouette search, guided SIFT, ECC, edge-ICP, oriented-edge QA, gate
 └── viz/overlay.py    outline overlays and image helpers
 eval/                 evaluation scripts (Phase 1 report, TestImage2 ground truth)
 configs/              default + per-case settings
