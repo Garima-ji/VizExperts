@@ -1,0 +1,19 @@
+# Ground truth for case 1 (IMPLEMENTATION_PLAN.md sections 2.3 and 2.5).
+case: case1
+
+# Parts the visibility rule must mark verifiable; every other JSON part is NOT_VISIBLE.
+visible_stencils: [2, 6, 7, 8, 9, 10, 16, 22, 23, 24, 25, 26, 27, 32]
+
+# Per image: parts whose expected status is not OK. Every other visible part is OK.
+images:
+  BG_00.png:
+    non_ok: {}
+  BG_00_TestImage.png:
+    non_ok: {10: MISSING, 24: MISSING}          # large_washer_1, hex nut .021 painted over
+  BG_00_TestImage2.png:
+    non_ok: {10: ANOMALY, 24: ANOMALY}          # stack rotated 70.5 deg cw, resampled, halo
+    # Phase 1 (real-to-real rigid fit): washer shift 9.9 px, nut 13.1 px vs SHIFTED
+    # thresholds 44.0 / 50.4 px -> not SHIFTED; "changed in place" -> ANOMALY.
+    measured_shift_px: {10: 9.9, 24: 13.1}
+  BG_00_TestImage3.png:
+    non_ok: {25: ANOMALY}                       # hex nut .017 scribbled; washer_4 (7) stays OK

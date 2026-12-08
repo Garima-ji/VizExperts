@@ -1,0 +1,56 @@
+# Default settings shared by all cases. Case files `extends: default.yaml` and override.
+
+visibility:
+  # A part is verifiable if its largest connected mask component has
+  # area >= max(min_visible_px, min_visible_frac * assembly_area).
+  # assembly_area = number of non-zero mask pixels.
+  min_visible_px: 2000
+  min_visible_frac: 0.0005
+  connectivity: 8            # 4 or 8
+
+mask:
+  strict_channels: true      # raise if green/blue channels are not all zero
+
+registration:                # Phase 1
+  gate_pass_rmse_px: 5.0     # < 5 px  -> pass
+  gate_fail_rmse_px: 10.0    # 5-10 px -> pass with warning; > 10 px -> REGISTRATION_FAILED
+  # sanity limits (local scale/rotation at the assembly centre, centre translation)
+  max_scale_change: 0.15
+  max_rotation_deg: 10.0
+  max_shift_frac: 0.10       # of the image diagonal
+  # matching
+  work_scale: 0.5            # SIFT runs at this fraction of full resolution
+  clahe_clip: 2.0
+  clahe_tile: 8
+  cad_mask_dilate_px: 25     # CAD keypoints only inside the (dilated) assembly mask
+  real_roi_margin: 0.15      # real keypoints only inside the CAD silhouette bbox + margin (views are near-aligned)
+  sift_nfeatures: 20000
+  guided_radius_px: 40       # at work scale: photo keypoints searched within this radius of the prediction
+  guided_ratio: 0.8          # local ratio test among those candidates
+  ransac_thresh_px: 3.0      # at work scale
+  min_inliers: 15            # for a SIFT homography candidate
+  consistency_px: 8.0        # full res: a SIFT match "agrees" with the final H within this error
+  edge_blur_sigma: 1.5
+  edge_hi_percentile: 90
+  # ECC refinement on gradient-magnitude images
+  ecc_enabled: true
+  ecc_scales: [0.25, 0.5]
+  ecc_iterations: 150
+  ecc_eps: 1.0e-6
+  ecc_blur_sigma: 2.0
+  # QA: edge RMSE = trimmed RMS distance from warped CAD label boundaries to real Canny edges
+  qa_sample_step: 3
+  qa_trim_percentile: 90
+  qa_anchor_min_frac: 0.05   # anchor parts (box, plate) used for edge RMSE: >= 5% of assembly area
+
+status:                      # Phase 4
+  shift_k_reg: 3.0           # SHIFTED if shift > max(k_reg * reg_rmse, k_size * d_eq)
+  shift_k_size: 0.25
+  size_tolerance: 0.10       # WRONG_SIZE if |scale - 1| > size_tolerance
+
+scale:                       # Phase 4; case files set the reference parts
+  reference_stencils: []
+  across_flats_mm: null
+  note: "mm values are approximate and valid only for parts on the front-face plane (perspective)."
+
+device: auto                 # auto | cpu | cuda

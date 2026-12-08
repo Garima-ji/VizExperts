@@ -1,0 +1,8 @@
+# Ground truth for case 2 (IMPLEMENTATION_PLAN.md sections 2.3 and 2.5).
+case: case2
+
+visible_stencils: [2, 15, 19, 28, 29, 30, 31, 32]
+
+images:
+  BG_00.png:
+    non_ok: {30: MISSING, 31: MISSING}          # Bolts_M8_2, Bolts_M8_1: empty holes, must not be ANOMALY

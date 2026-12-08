@@ -1,0 +1,17 @@
+extends: default.yaml
+case_name: case2
+
+data:                        # paths are relative to this config file
+  root: ../data/AI_sample_CAD/TestCase2
+  cad: FG_00.png
+  mask: Mask_00_00.bmp
+  parts_json: 0000.json      # its single key is "0000_00.bmp" (resolved by the loader)
+  real_images:
+    - BG_00.png
+  reference: null            # no known-good photo for this case
+  expected: ../data/expected/case2.yaml
+
+scale:
+  # Plate bolt heads Bolts_M8_4, _3, _2, _1 (whichever are present).
+  reference_stencils: [28, 29, 30, 31]
+  across_flats_mm: 13        # ISO 4017 M8

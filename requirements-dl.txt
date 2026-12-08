@@ -1,0 +1,4 @@
+# Deep-learning signals (Phase 3: DINOv2). CPU wheels.
+# Install with:  pip install -r requirements-dl.txt --index-url https://download.pytorch.org/whl/cpu
+torch>=2.2
+torchvision>=0.17

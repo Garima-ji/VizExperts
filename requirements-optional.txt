@@ -1,0 +1,2 @@
+# Stretch tier only (Section 6.0): LoFTR registration fallback. SAM2 is installed separately if used.
+kornia>=0.7

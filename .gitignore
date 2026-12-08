@@ -1,0 +1,31 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Generated results (re-create with the commands in README.md)
+outputs/
+
+# Sample data: large binaries (~107 MB). See data/README.md for where to put it.
+# Remove this line (ideally use Git LFS) if you want the data in the repository.
+data/AI_sample_CAD/
+*.zip
+
+# Model weights / caches
+*.pt
+*.pth
+.cache/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local secrets
+.env

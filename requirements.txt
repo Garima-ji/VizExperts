@@ -1,0 +1,8 @@
+# Core (CPU) - needed from Phase 0 onward
+numpy>=1.26,<3
+opencv-contrib-python>=4.9
+scikit-image>=0.22
+PyYAML>=6.0
+pandas>=2.1
+matplotlib>=3.8
+pytest>=8.0

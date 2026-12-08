@@ -1,0 +1,4 @@
+# Notebook walkthrough (Phase 7a) and Streamlit demo (Phase 7b)
+jupyter>=1.0
+ipykernel>=6.29
+streamlit>=1.35
