@@ -24,6 +24,7 @@ Gate: edge_rmse < pass -> PASS; <= fail -> WARN; else, or no sane candidate -> R
 from __future__ import annotations
 
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 
 import cv2
@@ -175,19 +176,25 @@ def register(cad_bgr: np.ndarray, labels: np.ndarray, real_bgr: np.ndarray, cfg:
         """Best first: highest coverage, then lowest residual."""
         return (-round(c.edge_coverage, 3), c.edge_rmse)
 
+    # Speed only: independent steps (the two coarse ECC chains, the two guided-SIFT views) run
+    # in parallel threads (OpenCV releases the GIL). Each step and the candidate order are
+    # unchanged, so the result is identical to running them one after the other.
+    pool = ThreadPoolExecutor(max_workers=2)
     candidates: list[Candidate] = [evaluate(Candidate("identity", H=np.eye(3)))]
 
     # 1. coarse: ECC from identity, and ECC from a coarse silhouette search (large offsets)
+    slots: list = []
     if cfg.get("ecc_enabled", True):
-        candidates.append(ecc_from(np.eye(3), "ecc"))
+        slots.append(pool.submit(ecc_from, np.eye(3), "ecc"))
     if cfg.get("coarse_enabled", True):
         for i, cs in enumerate(coarse_candidates(cad_g, real_g, cad_mask, cfg)):
             name = "coarse-silhouette" if i == 0 else f"coarse-silhouette-{i + 1}"
             cc = evaluate(Candidate(name, H=cs["H"]))
             cc.ecc_cc = cs["score"]
-            candidates.append(cc)
+            slots.append(cc)
             if i == 0 and cfg.get("ecc_enabled", True):
-                candidates.append(ecc_from(cs["H"], "coarse-silhouette+ecc"))
+                slots.append(pool.submit(ecc_from, cs["H"], "coarse-silhouette+ecc"))
+    candidates += [x.result() if isinstance(x, Future) else x for x in slots]
     coarse = min(sane(candidates), key=rank, default=candidates[0])
 
     # 2. fine: guided SIFT around the coarse estimate (work scale)
@@ -200,9 +207,11 @@ def register(cad_bgr: np.ndarray, labels: np.ndarray, real_bgr: np.ndarray, cfg:
         "edges": (pp.edge_image_for_matching(cad_w, cfg["edge_blur_sigma"] * s, cfg["edge_hi_percentile"], cad_mw),
                   pp.edge_image_for_matching(real_w, cfg["edge_blur_sigma"] * s, cfg["edge_hi_percentile"], real_mw)),
     }
-    matches = {name: guided_sift_matches(a, b, cad_mw, real_mw, H_prior_w, cfg["guided_radius_px"],
-                                         cfg["sift_nfeatures"], cfg["guided_ratio"])
-               for name, (a, b) in views.items()}
+    futs = {name: pool.submit(guided_sift_matches, a, b, cad_mw, real_mw, H_prior_w, cfg["guided_radius_px"],
+                              cfg["sift_nfeatures"], cfg["guided_ratio"])
+            for name, (a, b) in views.items()}
+    matches = {name: f.result() for name, f in futs.items()}
+    pool.shutdown()
     matches["pooled"] = (np.vstack([matches["gray"][0], matches["edges"][0]]),
                          np.vstack([matches["gray"][1], matches["edges"][1]]))
     guided: list[Candidate] = []

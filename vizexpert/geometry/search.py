@@ -42,39 +42,59 @@ def filled_outline(mask: np.ndarray, offset: tuple[int, int] = (0, 0), max_point
 
 
 def oriented_translation_search(points: np.ndarray, normals: np.ndarray, edges, radius: int, step: int = 4,
-                                truncate: float = 6.0) -> dict:
+                                truncate: float = 6.0, allowed=None) -> dict:
     """Translation maximising orientation-compatible edge support of an outline.
 
     `edges` is an OrientedEdges; each point is matched only to photo edges whose gradient
     orientation agrees with its normal (about +-34 deg), which ignores most background
     texture. Score = mean truncated distance (full-res px, lower is better); `support` =
     fraction of points with a compatible edge within 3 px at the optimum.
+    `allowed(dx, dy) -> bool array` optionally restricts the offsets considered.
+    All offsets of a grid are scored at once (vectorised).
     """
     s = edges.scale
     maps = edges.compatible_distance_maps()
     b = edges.bin_of(normals)
     h, w = edges.shape
     groups = [(np.nonzero(b == k)[0], maps[k]) for k in range(edges.n_bins) if (b == k).any()]
+    pts = np.asarray(points, np.float64)
 
-    def dist(dx, dy):
-        d = np.full(len(points), np.inf, np.float32)
-        p = (points + (dx, dy)) * s
-        x, y = np.round(p[:, 0]).astype(int), np.round(p[:, 1]).astype(int)
+    def dists(dxs: np.ndarray, dys: np.ndarray) -> np.ndarray:
+        """(n_offsets, n_points) distances in full-res px (inf off-image)."""
+        out = np.full((len(dxs), len(pts)), np.inf, np.float32)
+        x = np.round((pts[None, :, 0] + dxs[:, None]) * s).astype(np.int64)
+        y = np.round((pts[None, :, 1] + dys[:, None]) * s).astype(np.int64)
         ok = (x >= 0) & (x < w) & (y >= 0) & (y < h)
+        xc, yc = np.clip(x, 0, w - 1), np.clip(y, 0, h - 1)
         for idx, mp in groups:
-            sel = idx[ok[idx]]
-            d[sel] = mp[y[sel], x[sel]] / s
-        return d
+            out[:, idx] = np.where(ok[:, idx], mp[yc[:, idx], xc[:, idx]] / s, np.inf)
+        return out
 
-    def score(dx, dy):
-        return float(np.minimum(dist(dx, dy), truncate).mean())
+    def best_of(dxs, dys):
+        if allowed is not None:
+            keep = allowed(dxs, dys)
+            dxs, dys = dxs[keep], dys[keep]
+        if len(dxs) == 0:
+            return None
+        sc = np.minimum(dists(dxs, dys), truncate).mean(1)
+        i = int(np.argmin(sc))
+        return float(sc[i]), int(dxs[i]), int(dys[i])
 
-    grid = range(-radius, radius + 1, step)
-    _, bx, by = min((score(dx, dy), dx, dy) for dx in grid for dy in grid)
-    fine = range(-step, step + 1)
-    sc, dx, dy = min((score(bx + i, by + j), bx + i, by + j) for i in fine for j in fine)
-    return {"dx": int(dx), "dy": int(dy), "score": sc, "score_at_zero": score(0, 0),
-            "support": float((dist(dx, dy) <= 3.0).mean()), "support_at_zero": float((dist(0, 0) <= 3.0).mean()),
+    g = np.arange(-radius, radius + 1, step)
+    gx, gy = np.meshgrid(g, g)
+    best = best_of(gx.ravel(), gy.ravel())
+    if best is None:
+        best = (float("inf"), 0, 0)
+    _, bx, by = best
+    f = np.arange(-step, step + 1)
+    fx, fy = np.meshgrid(bx + f, by + f)
+    fine = best_of(fx.ravel(), fy.ravel())
+    sc, dx, dy = fine if fine is not None else best
+    d_best = dists(np.array([dx]), np.array([dy]))[0]
+    d_zero = dists(np.array([0]), np.array([0]))[0]
+    return {"dx": int(dx), "dy": int(dy), "score": sc,
+            "score_at_zero": float(np.minimum(d_zero, truncate).mean()),
+            "support": float((d_best <= 3.0).mean()), "support_at_zero": float((d_zero <= 3.0).mean()),
             "at_edge": max(abs(dx), abs(dy)) >= radius}
 
 

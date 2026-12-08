@@ -9,4 +9,5 @@ pythonpath = ["."]
 testpaths = ["tests"]
 markers = [
     "data: tests that need the sample data in data/AI_sample_CAD",
+    "slow: long tests (DINOv2, full registration of every photo); skipped unless --runslow",
 ]

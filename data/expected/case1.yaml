@@ -15,6 +15,9 @@ images:
     # Phase 1 (real-to-real rigid fit): washer shift 9.6 px, nut 13.4 px vs SHIFTED
     # thresholds 43.2 / 49.5 px -> not SHIFTED; "changed in place" -> ANOMALY.
     measured_shift_px: {10: 9.6, 24: 13.4}
+    # Decision 19: without a reference photo the rotation is invisible (washer symmetric, nut
+    # repeats every 60 deg), so CAD-only mode may also report these parts as PRESENT / OK.
+    cad_only_also_accepts: {10: [PRESENT, OK], 24: [PRESENT, OK]}
   BG_00_TestImage3.png:
     non_ok: {25: ANOMALY}                       # hex nut .017 scribbled; washer_4 (7) stays OK
 

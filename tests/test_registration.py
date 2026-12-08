@@ -150,6 +150,7 @@ def case1_regs():
 
 @needs_data
 @pytest.mark.data
+@pytest.mark.slow
 def test_case1_all_photos_pass_gate(case1_regs):
     _, regs = case1_regs
     for stem, r in regs.items():
@@ -159,6 +160,7 @@ def test_case1_all_photos_pass_gate(case1_regs):
 
 @needs_data
 @pytest.mark.data
+@pytest.mark.slow
 def test_case1_photos_give_same_H(case1_regs):
     case, regs = case1_regs
     ys, xs = np.nonzero(case.labels)
@@ -170,6 +172,7 @@ def test_case1_photos_give_same_H(case1_regs):
 
 @needs_data
 @pytest.mark.data
+@pytest.mark.slow
 def test_case2_passes_gate():
     cfg = load_config(ROOT / "configs" / "case2.yaml")
     case = load_case(cfg)

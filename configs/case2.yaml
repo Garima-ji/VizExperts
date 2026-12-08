@@ -11,6 +11,11 @@ data:                        # paths are relative to this config file
   reference: null            # no known-good photo for this case
   expected: ../data/expected/case2.yaml
 
+front_face:
+  # Phase 4: hardware on the front-face plane (the M8 bolt heads on the plate). The residual parallax field is fitted
+  # on these only (never the box), and only these get a location / size verdict.
+  stencils: [28, 29, 30, 31]
+
 scale:
   # Plate bolt heads Bolts_M8_4, _3, _2, _1 (whichever are present).
   reference_stencils: [28, 29, 30, 31]

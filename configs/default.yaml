@@ -73,6 +73,45 @@ roi:                         # Phase 2
   pad_min_px: 40             # padding on every side = max(pad_min_px, pad_frac * max(bbox w, h))
   pad_frac: 0.5
 
+presence:                    # Phase 3 signals (vizexpert/presence/signals.py)
+  local_search_min_px: 20    # S1 local offset search radius = max(min, frac * part side), <= ROI padding
+  local_search_frac: 0.15
+  local_search_max_px: 40     # parallax seen on the samples is <= ~35 px
+  s4_max_px: 40000           # S4 on large parts (box) uses an evenly spread subsample of this many px
+  core_erode_px: 3
+  ring_exclude_px: 15        # keep the bare-surface ring this far from other parts
+  ring_gap_min_px: 10        # ring starts this far outside the part ...
+  ring_gap_frac: 0.08
+  ring_width_min_px: 15      # ... and is this wide
+  ring_width_frac: 0.20
+  ring_min_px: 300           # fewer ring pixels -> S0 not available (part on a silhouette edge)
+  s0_color_scale: 8.0        # Lab distance at which colour similarity falls to 1/e
+  s0_ratio_scale: 0.5        # log gradient / edge ratio at which similarity falls to 1/e
+  hole_min_dark: 12          # grey levels darker than the ring median ...
+  hole_dark_mads: 3.0        # ... or this many ring MADs, whichever is larger
+  hole_min_circularity: 0.7
+  hole_diam_range: [0.25, 0.8]   # hole diameter / part equivalent diameter
+  hole_max_offset_frac: 0.3      # hole centre within this * part diameter of the part centre
+  s4_dilate_px: 10
+  s4_search_px: 6
+  # S2 appearance (vizexpert/presence/appearance.py, DINOv2; skipped if torch is not installed)
+  s2_enabled: true
+  s2_model: dinov2_vits14
+  s2_crop_margin: 0.10       # crop = part bbox + this * side on every side
+  peer_min_cad_sim: 0.80     # peers = parts whose CAD renders look alike (same type and view)
+  peer_min_count: 2
+  s2_child_margin_px: 12     # parts resting on a part are cut out of its region (+ this margin)
+  # decision (vizexpert/presence/decision.py); hand-set from the sample photos, refit in Phase 6
+  t_empty: 0.5               # S0 >= this -> MISSING
+  hole_max_match: 0.5        # hole signature AND S1 below this -> MISSING
+  # per-signal (lo, hi); fused = min over signals of clip((S - lo) / (hi - lo), 0, 1):
+  # fused >= 1 -> PRESENT, fused <= 0 -> ANOMALY, else UNCERTAIN
+  t_hi: 0.10                 # S1 edge match
+  t_lo: 0.05
+  s2_hi: 0.65                # S2 peer appearance (DINOv2): OK parts >= 0.716 on the samples ...
+  s2_lo: 0.57                # ... required defect 0.479; between -> UNCERTAIN
+  t_change: 0.35             # S4 (with reference) >= this escalates PRESENT -> ANOMALY
+
 symmetry:                    # rotational symmetry per part, by name pattern (case-insensitive regex)
   patterns:                  # first match wins
     - [washer, circular]     # angle not reported
@@ -81,10 +120,37 @@ symmetry:                    # rotational symmetry per part, by name pattern (ca
   default: none
   overrides: {}              # {stencil: circular|hex|none}
 
+locate:                      # Phase 4 local search (vizexpert/geometry/locate.py)
+  own_margin_min_px: 20      # photo edges kept around the part itself (other parts' regions are masked)
+  own_margin_frac: 0.15
+  truncate_px: 6.0
+  coarse_step_px: 3
+  coarse_points: 200          # outline points scored by the ROI-wide grid (refinement uses all)
+  coarse_rot_step_deg: 6     # hex parts: coarse rotation sweep over -30..30
+  hex_rot_half_range_deg: 30
+  rot_half_range_deg: 10     # parts without symmetry
+  fine_rot_half_range_deg: 4
+  fine_rot_step_deg: 1
+  scale_range: [0.80, 1.25]   # hitting either end -> size not established (UNCERTAIN)
+  near_radius_min_px: 6      # "near the expected position" hypothesis
+  near_radius_frac: 0.08
+  shift_evidence_px: 0.5     # a far pose must beat the near one by this (mean edge distance, px)
+  scale_step: 0.025
+  refine_iters: 2
+
 status:                      # Phase 4
   shift_k_reg: 3.0           # SHIFTED if shift > max(k_reg * reg_rmse, k_size * d_eq)
   shift_k_size: 0.25
-  size_tolerance: 0.10       # WRONG_SIZE if |scale - 1| > size_tolerance
+  size_tolerance:            # WRONG_SIZE if |scale - 1| > tolerance for the part's symmetry class
+    hex: 0.15                # OK hex parts on BG_00 measure 0.925-1.0 (chamfer bias): 2x that spread.
+                             # Detects >= 15 % size errors, e.g. M8 vs M10 (~19 %)
+    circular: 0.10           # OK washers measure 1.000-1.025: 0.10 kept
+    default: 0.10
+  conf_min: 0.42             # = 0.8 x the lowest match_conf of an OK front-face part (0.53, tuning set);
+                             # below -> location UNCERTAIN, shift unreliable. Set from OK parts only.
+  huber_px: 4.0              # robust parallax fit on front-face hardware
+  outlier_k: 2.5             # final refit drops parts > outlier_k * huber_px off the field
+  min_parts_similarity: 4    # fewer front-face parts -> translation (median) only
 
 scale:                       # Phase 4; case files set the reference parts
   reference_stencils: []

@@ -85,6 +85,7 @@ def test_chamfer_search_finds_offset():
 
 @needs_data
 @pytest.mark.data
+@pytest.mark.slow
 @pytest.mark.parametrize("case_name", ["case1", "case2"])
 def test_real_parts_inside_padded_rois(case_name):
     """Phase 2 acceptance: every verifiable (not expected-missing) part is inside its ROI."""

@@ -69,6 +69,65 @@ def draw_rois(real_bgr: np.ndarray, rois: list, thickness: int = 4, label_scale:
     return out
 
 
+STATUS_COLORS = {                      # BGR
+    "PRESENT": (200, 235, 150), "OK": (60, 200, 60),         # PRESENT (mint) = present, location not checked
+    "MISSING": (40, 40, 230),
+    "ANOMALY": (200, 60, 170),
+    "UNCERTAIN": (0, 220, 255),
+    "SHIFTED": (0, 140, 255), "WRONG_SIZE": (255, 160, 0),
+}
+
+
+def status_overlay(real_bgr: np.ndarray, rois: list, decisions: list, alpha: float = 0.35, thickness: int = 6,
+                   label_scale: float = 1.6, large_area_frac: float = 0.05) -> np.ndarray:
+    """Each verifiable part's expected region tinted with its status colour, outlined and labelled.
+    Large structural parts get an outline only. NOT_VISIBLE parts are not drawn (no region)."""
+    out = real_bgr.copy()
+    tint = real_bgr.copy()
+    by = {d.stencil: d for d in decisions}
+    img_area = real_bgr.shape[0] * real_bgr.shape[1]
+    small = []
+    for r in sorted((r for r in rois if r.visible), key=lambda r: -r.area):
+        d = by.get(r.stencil)
+        if d is None or d.status not in STATUS_COLORS:
+            continue
+        col = STATUS_COLORS[d.status]
+        if r.area <= large_area_frac * img_area:
+            x, y, w, h = r.bbox
+            tint[y:y + h, x:x + w][r.mask] = col
+            small.append((r, d, col))
+        else:
+            cv2.drawContours(out, r.outline(), -1, col, thickness, cv2.LINE_AA)
+    m = np.any(tint != real_bgr, axis=2)
+    out[m] = cv2.addWeighted(real_bgr, 1 - alpha, tint, alpha, 0)[m]
+    for r, d, col in small:
+        cv2.drawContours(out, r.outline(), -1, col, thickness, cv2.LINE_AA)
+    placed: list[tuple[int, int, int, int]] = []
+    t = max(1, int(round(label_scale * 1.5)))
+    for r, d, col in sorted(small, key=lambda e: (e[0].bbox[1], e[0].bbox[0])):
+        x, y, w, h = r.bbox
+        text = getattr(d, "label", None) or f"{r.stencil} {d.status}"
+        (tw, th), base = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, label_scale, t)
+        ly = max(th + 6, y - 10)
+        for _ in range(20):                       # step down until it clears earlier labels
+            box = (x - 3, ly - th - 4, x + tw + 3, ly + base + 2)
+            if not any(box[0] < p[2] and p[0] < box[2] and box[1] < p[3] and p[1] < box[3] for p in placed):
+                break
+            ly += th + base + 8
+        placed.append((x - 3, ly - th - 4, x + tw + 3, ly + base + 2))
+        put_label(out, text, (x, ly), label_scale)
+    return out
+
+
+def status_legend(img: np.ndarray, statuses=("PRESENT", "MISSING", "ANOMALY", "UNCERTAIN"), org=(12, 60),
+                  scale: float = 0.6) -> None:
+    x, y = org
+    for s in statuses:
+        cv2.rectangle(img, (x, y - 14), (x + 18, y + 4), STATUS_COLORS[s], -1)
+        put_label(img, s, (x + 26, y), scale)
+        y += 28
+
+
 def crop(img: np.ndarray, center: tuple[float, float], half: int) -> np.ndarray:
     cx, cy = int(round(center[0])), int(round(center[1]))
     h, w = img.shape[:2]
