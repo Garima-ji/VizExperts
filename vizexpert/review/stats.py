@@ -4,6 +4,10 @@ override rate = overrides / (confirms + overrides): how often operators disagree
 pipeline committed to. UNCERTAIN parts have no committed status: they are "resolved", and the panel
 shows what they were resolved to. Audit items (sampled passed parts) give the escape rate: passed
 parts an operator labelled as a defect.
+
+Only HUMAN reviews count unless include_simulated=True. Simulated reviews (ground truth written by a
+script) demonstrate the review loop; their "override rate" measures the detector against ground truth on
+a handful of samples, not operators against the detector, and must not be reported as an override rate.
 """
 
 from __future__ import annotations
@@ -14,8 +18,12 @@ from vizexpert.review.export import part_class
 from vizexpert.review.store import ReviewStore
 
 
-def reviewed_frame(store: ReviewStore) -> pd.DataFrame:
-    df = pd.DataFrame(store.latest_reviews())
+def sources_for(include_simulated: bool) -> tuple[str, ...]:
+    return ("human", "simulated") if include_simulated else ("human",)
+
+
+def reviewed_frame(store: ReviewStore, include_simulated: bool = False) -> pd.DataFrame:
+    df = pd.DataFrame(store.latest_reviews(sources_for(include_simulated)))
     if df.empty:
         return df
     df = df[df["label"] != "UNSURE"].copy()
@@ -33,15 +41,16 @@ def _rate_table(df: pd.DataFrame, by: str) -> pd.DataFrame:
     return t.reset_index()
 
 
-def override_stats(store: ReviewStore) -> dict:
-    df = reviewed_frame(store)
+def override_stats(store: ReviewStore, include_simulated: bool = False) -> dict:
+    df = reviewed_frame(store, include_simulated)
     if df.empty:
-        return {"n": 0}
+        return {"n": 0, "n_human": 0, "n_simulated": 0}
     judged = df[df["decision"].isin(["confirm", "override"])]
     audit = df[df["queue_reason"] == "audit"]
     escapes = audit[audit["label"] != "OK"]
     return {
-        "n": len(df),
+        "n": len(df), "n_human": int((df["source"] == "human").sum()),
+        "n_simulated": int((df["source"] == "simulated").sum()),
         "override_rate": round(float((judged["decision"] == "override").mean()), 3) if len(judged) else None,
         "n_judged": len(judged),
         "by_status": _rate_table(df, "pipeline_status"),
@@ -52,5 +61,5 @@ def override_stats(store: ReviewStore) -> dict:
         "audit_n": len(audit), "audit_escapes": len(escapes),
         "escape_rate": round(len(escapes) / len(audit), 3) if len(audit) else None,
         "overrides": df[df["decision"] == "override"][["case_name", "image", "stencil", "part_name",
-                                                       "pipeline_status", "label", "reviewer", "note"]],
+                                                       "pipeline_status", "label", "reviewer", "source", "note"]],
     }

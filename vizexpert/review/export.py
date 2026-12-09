@@ -1,8 +1,12 @@
 """Export the operator-labelled parts as a dataset (for evaluating or training a detector).
 
-    python -m vizexpert.review.export --out outputs/reviews/exports/latest [--with-images]
+    python -m vizexpert.review.export --out outputs/reviews/exports/latest [--with-images] [--human-only]
 
-One record per reviewed part (its LATEST review; UNSURE excluded):
+One record per reviewed part (its LATEST review; UNSURE excluded). Every record says whether its label
+came from a person (`source: human`) or a script (`source: simulated`, e.g. the ground-truth demo), and
+the manifest counts both. --human-only leaves simulated reviews out (a part whose latest review is
+simulated but that a person reviewed earlier gets the person's label).
+
 
     <out>/manifest.json   what is in the export: counts, label / decision balance, versions, field list
     <out>/labels.jsonl    one JSON record per part
@@ -48,7 +52,8 @@ FIELDS = {
     "case_name": "assembly", "mode": "with_reference | cad_only", "reference": "golden-sample photo",
     "detector_version": "pipeline settings the status came from", "config_sha256": "hash of the full settings",
     "run_id": "pipeline run (report stored verbatim in the review DB)",
-    "reviewer": "who decided", "reviewed_at": "when (UTC)", "note": "operator's note",
+    "reviewer": "who decided",
+    "source": "human (a person in the review app) | simulated (written by a script, e.g. ground truth)", "reviewed_at": "when (UTC)", "note": "operator's note",
     "pipeline_reason": "the pipeline's explanation",
 }
 
@@ -61,13 +66,14 @@ def part_class(name: str) -> str:
     return "nut" if re.search(r"(^|[^a-z])nuts?([^a-z]|$)", n) else "other"     # "_" is a separator here
 
 
-def export_dataset(store: ReviewStore, out: str | Path, with_images: bool = False) -> dict:
+def export_dataset(store: ReviewStore, out: str | Path, with_images: bool = False,
+                   human_only: bool = False) -> dict:
     out = Path(out)
     if out.exists():
         shutil.rmtree(out)
     (out / "crops").mkdir(parents=True)
     recs = []
-    for r in store.latest_reviews():
+    for r in store.latest_reviews(("human",) if human_only else None):
         if r["label"] == "UNSURE":
             continue
         sid = f"{r['run_id']}_{r['stencil']}"
@@ -94,7 +100,7 @@ def export_dataset(store: ReviewStore, out: str | Path, with_images: bool = Fals
             "image": r["image"], "image_sha256": r["image_sha256"], "image_file": image_file,
             "case_name": r["case_name"], "mode": r["mode"], "reference": r["reference"],
             "detector_version": r["detector_version"], "config_sha256": r["config_sha256"],
-            "run_id": r["run_id"], "reviewer": r["reviewer"], "reviewed_at": r["reviewed_at"], "note": r["note"],
+            "run_id": r["run_id"], "reviewer": r["reviewer"], "source": r["source"], "reviewed_at": r["reviewed_at"], "note": r["note"],
             "pipeline_reason": r["pipeline_reason"]})
     with open(out / "labels.jsonl", "w", encoding="utf-8") as f:
         for rec in recs:
@@ -114,11 +120,15 @@ def export_dataset(store: ReviewStore, out: str | Path, with_images: bool = Fals
         "cases": dict(Counter(r["case_name"] for r in recs)),
         "detector_versions": sorted({r["detector_version"] for r in recs}),
         "reviewers": sorted({r["reviewer"] for r in recs}),
+        "sources": {k: sum(r["source"] == k for r in recs) for k in ("human", "simulated")},
+        "human_only": human_only,
         "images_included": with_images, "files": {"labels": ["labels.jsonl", "labels.csv"], "crops": "crops/",
                                                   "images": "images/" if with_images else None},
         "fields": FIELDS,
-        "note": "Labels are operator decisions (latest review per part; UNSURE excluded). The pipeline's own "
-                "report for every run is kept verbatim in the review database and never modified.",
+        "note": "Labels are review decisions (latest review per part; UNSURE excluded). 'sources' counts labels "
+                "given by people (human) and written by a script (simulated, e.g. ground truth for the demo); "
+                "simulated labels demonstrate the review loop and are not operator judgements. The pipeline's "
+                "own report for every run is kept verbatim in the review database and never modified.",
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
     return manifest
@@ -130,10 +140,12 @@ def main(argv=None) -> int:
     ap.add_argument("--out", default=str(ROOT / "outputs" / "reviews" / "exports" / "latest"))
     ap.add_argument("--store", help="review store directory (default: configs/review.yaml store_dir)")
     ap.add_argument("--with-images", action="store_true", help="also copy the full photos")
+    ap.add_argument("--human-only", action="store_true", help="leave out simulated (script-written) reviews")
     a = ap.parse_args(argv)
     store = ReviewStore(a.store or load_policy()["store_dir"])
-    m = export_dataset(store, a.out, a.with_images)
-    print(f"{m['n_samples']} samples -> {a.out}  labels {m['labels']}  decisions {m['decisions']}")
+    m = export_dataset(store, a.out, a.with_images, a.human_only)
+    print(f"{m['n_samples']} samples -> {a.out}  labels {m['labels']}  decisions {m['decisions']}  "
+          f"sources {m['sources']}")
     return 0
 
 

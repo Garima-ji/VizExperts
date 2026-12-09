@@ -7,6 +7,9 @@ Reviews NEVER modify pipeline results:
     new row; the latest one counts, and the history is kept.
   - The pipeline itself never reads this store.
 Every review is also appended to reviews.jsonl, a plain-text audit log that survives without SQLite.
+Each review records its `source`: 'human' (a person in the app) or 'simulated' (written by a script, e.g.
+the ground-truth demo in eval/simulate_reviews.py). Statistics and exports default to human reviews.
+To start over, archive the store (python -m vizexpert.review.new_store); nothing is ever deleted.
 """
 
 from __future__ import annotations
@@ -17,7 +20,7 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2                               # 2: reviews.source (human | simulated)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -69,7 +72,9 @@ CREATE TABLE IF NOT EXISTS reviews (
     decision         TEXT NOT NULL,             -- confirm | override | resolve | unsure
     pipeline_status  TEXT NOT NULL,             -- copied from the item (snapshot)
     note             TEXT NOT NULL DEFAULT '',
-    reviewed_at      TEXT NOT NULL
+    reviewed_at      TEXT NOT NULL,
+    source           TEXT NOT NULL DEFAULT 'human'
+                     CHECK (source IN ('human', 'simulated'))  -- simulated = written by a script, not a person
 );
 
 CREATE INDEX IF NOT EXISTS idx_items_run ON queue_items(run_id);
@@ -95,6 +100,11 @@ JOIN (SELECT item_id, MAX(review_id) AS rid FROM reviews GROUP BY item_id) m ON 
 """
 
 PASS_STATUSES = ("OK", "PRESENT")
+SOURCES = ("human", "simulated")
+
+
+class OldStoreError(RuntimeError):
+    pass
 
 
 def decision_for(pipeline_status: str, label: str) -> str:
@@ -120,6 +130,11 @@ class ReviewStore:
         self.db_path = self.root / "reviews.db"
         self.log_path = self.root / "reviews.jsonl"
         with self.connect() as c:
+            cols = {r[1] for r in c.execute("PRAGMA table_info(reviews)")}
+            if cols and "source" not in cols:
+                raise OldStoreError(
+                    f"{self.db_path} uses review-store schema v1 (no human/simulated source on reviews). "
+                    "Archive it and start a fresh store: python -m vizexpert.review.new_store")
             c.executescript(SCHEMA)
             c.execute("INSERT OR IGNORE INTO meta VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
 
@@ -158,20 +173,23 @@ class ReviewStore:
                  "crop_box": json.dumps(row["crop_box"])})
             return cur.rowcount == 1
 
-    def add_review(self, item_id: str, reviewer: str, label: str, note: str = "") -> dict:
+    def add_review(self, item_id: str, reviewer: str, label: str, note: str = "", source: str = "human") -> dict:
         reviewer = (reviewer or "").strip()
         if not reviewer:
             raise ValueError("a reviewer name is required")
+        if source not in SOURCES:
+            raise ValueError(f"source must be one of {SOURCES}")
         with self.connect() as c:
             item = c.execute("SELECT * FROM queue_items WHERE item_id = ?", (item_id,)).fetchone()
             if item is None:
                 raise KeyError(item_id)
             rec = {"item_id": item_id, "reviewer": reviewer, "label": label,
                    "decision": decision_for(item["pipeline_status"], label),
-                   "pipeline_status": item["pipeline_status"], "note": note.strip(), "reviewed_at": now()}
+                   "pipeline_status": item["pipeline_status"], "note": note.strip(), "reviewed_at": now(),
+                   "source": source}
             cur = c.execute("INSERT INTO reviews (item_id, reviewer, label, decision, pipeline_status, note, "
-                            "reviewed_at) VALUES (:item_id, :reviewer, :label, :decision, :pipeline_status, "
-                            ":note, :reviewed_at)", rec)
+                            "reviewed_at, source) VALUES (:item_id, :reviewer, :label, :decision, :pipeline_status, "
+                            ":note, :reviewed_at, :source)", rec)
             rec["review_id"] = cur.lastrowid
         log = {**rec, "run_id": item["run_id"], "stencil": item["stencil"], "part_name": item["part_name"],
                "queue_reason": item["queue_reason"]}
@@ -185,7 +203,7 @@ class ReviewStore:
         """Queue items with their latest review (if any), highest priority first.
         state: pending (never reviewed, or last review UNSURE) | reviewed | all."""
         q = ("SELECT i.*, r.case_name, r.image, r.mode, r.verdict, r.detector_version, "
-             "l.label, l.decision, l.reviewer, l.reviewed_at, l.note FROM queue_items i "
+             "l.label, l.decision, l.reviewer, l.reviewed_at, l.note, l.source FROM queue_items i "
              "JOIN runs r ON r.run_id = i.run_id LEFT JOIN latest_reviews l ON l.item_id = i.item_id")
         where, args = [], []
         if state == "pending":
@@ -209,15 +227,25 @@ class ReviewStore:
             n_items = c.execute("SELECT COUNT(*) FROM queue_items").fetchone()[0]
             done = c.execute("SELECT COUNT(*) FROM latest_reviews WHERE label != 'UNSURE'").fetchone()[0]
             runs = c.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
-        return {"runs": runs, "items": n_items, "reviewed": done, "pending": n_items - done}
+            by_src = dict(c.execute("SELECT source, COUNT(*) FROM latest_reviews WHERE label != 'UNSURE' "
+                                    "GROUP BY source").fetchall())
+        return {"runs": runs, "items": n_items, "reviewed": done, "pending": n_items - done,
+                "reviewed_human": by_src.get("human", 0), "reviewed_simulated": by_src.get("simulated", 0)}
 
-    def latest_reviews(self) -> list[dict]:
-        q = ("SELECT l.*, i.run_id, i.stencil, i.part_name, i.queue_reason, i.status_cad_only, i.pipeline_reason, "
+    def latest_reviews(self, sources: tuple[str, ...] | list[str] | None = None) -> list[dict]:
+        """The latest review of every item, counting only reviews from `sources` (default: all).
+        With sources=("human",), a part reviewed by a script and later by a person gives the person's review;
+        one reviewed only by a script is left out."""
+        src = tuple(sources or SOURCES)
+        ph = ",".join("?" * len(src))
+        q = (f"WITH l AS (SELECT r.* FROM reviews r JOIN (SELECT item_id, MAX(review_id) AS rid FROM reviews "
+             f"WHERE source IN ({ph}) GROUP BY item_id) m ON r.review_id = m.rid) "
+             "SELECT l.*, i.run_id, i.stencil, i.part_name, i.queue_reason, i.status_cad_only, i.pipeline_reason, "
              "i.expected_bbox, i.crop_box, i.crop_raw, i.crop_annotated, i.crop_cad, r.case_name, r.image, "
-             "r.image_sha256, r.analysed_frame, r.mode, r.detector_version, r.config_sha256, r.reference FROM latest_reviews l "
+             "r.image_sha256, r.analysed_frame, r.mode, r.detector_version, r.config_sha256, r.reference FROM l "
              "JOIN queue_items i ON i.item_id = l.item_id JOIN runs r ON r.run_id = i.run_id ORDER BY l.review_id")
         with self.connect() as c:
-            return [dict(r) for r in c.execute(q)]
+            return [dict(r) for r in c.execute(q, src)]
 
     def history(self, item_id: str) -> list[dict]:
         with self.connect() as c:

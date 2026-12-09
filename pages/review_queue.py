@@ -1,5 +1,8 @@
 """Operator review queue (Phase 7c): review cards, override-rate panel, labelled-dataset export.
 
+Statistics and exports count HUMAN reviews by default. Simulated reviews (ground truth written by
+eval/simulate_reviews.py) only demonstrate the loop; a sidebar toggle includes them, clearly labelled.
+
 Parts reach the queue from the main page ("Send N parts to review") or from the CLI
 (`python run.py ... --enqueue`). Decisions are stored in outputs/reviews/ (SQLite + JSONL log) and
 never change a pipeline result: each run's report is stored verbatim and protected by triggers.
@@ -22,7 +25,7 @@ sys.path.insert(0, str(ROOT))
 from vizexpert.review.export import export_dataset  # noqa: E402
 from vizexpert.review.queue import load_policy  # noqa: E402
 from vizexpert.review.stats import override_stats  # noqa: E402
-from vizexpert.review.store import ReviewStore  # noqa: E402
+from vizexpert.review.store import OldStoreError, ReviewStore  # noqa: E402
 
 st.set_page_config(page_title="VizExpert review queue", page_icon=":mag:", layout="wide")
 
@@ -34,7 +37,11 @@ DECISION_TEXT = {"confirm": "confirmed the pipeline", "override": "overrode the 
                  "resolve": "resolved an UNCERTAIN part", "unsure": "unsure (stays in the queue)"}
 
 policy = load_policy()
-store = ReviewStore(policy["store_dir"])
+try:
+    store = ReviewStore(policy["store_dir"])
+except OldStoreError as e:
+    st.error(str(e))
+    st.stop()
 LABELS = list(policy["labels"])
 
 
@@ -57,7 +64,13 @@ cases = ["all"] + sorted({i["case_name"] for i in store.items("all")})
 case = sb.selectbox("Assembly", cases)
 per_page = sb.select_slider("Cards per page", [3, 5, 10, 20], value=5)
 c = store.counts()
-sb.caption(f"{c['runs']} photo(s) · {c['items']} queued part(s) · {c['reviewed']} reviewed · {c['pending']} to review")
+sb.caption(f"{c['runs']} photo(s) · {c['items']} queued part(s) · {c['reviewed']} reviewed "
+           f"({c['reviewed_human']} by people, {c['reviewed_simulated']} simulated) · {c['pending']} to review")
+sb.subheader("Statistics and export")
+include_sim = sb.toggle("Include simulated (ground-truth demo) reviews", value=False,
+                        help="Simulated reviews are written by eval/simulate_reviews.py from ground truth. They "
+                             "show the review loop working; they are not operator decisions.")
+sb.caption("Counting: **human and simulated reviews**" if include_sim else "Counting: **human reviews only**")
 
 # ---------------------------------------------------------------- header
 
@@ -98,7 +111,8 @@ with t_queue:
                 st.caption(f"Pipeline: {it['pipeline_reason']}")
                 if it["label"]:
                     st.markdown(f"Latest decision: {chip(it['label'], STATUS_CSS.get(it['label'], '#666'))} "
-                                f"({DECISION_TEXT[it['decision']]}) by **{it['reviewer']}**, "
+                                f"({DECISION_TEXT[it['decision']]}) by **{it['reviewer']}**"
+                                + (" " + chip("simulated", "#777") if it["source"] == "simulated" else "") + ", "
                                 f"{it['reviewed_at'][:16].replace('T', ' ')}"
                                 + (f"  \n_{it['note']}_" if it["note"] else ""), unsafe_allow_html=True)
                 with st.form(f"f_{it['item_id']}", border=False):
@@ -121,14 +135,23 @@ with t_queue:
                 if it["label"]:
                     with st.expander("History"):
                         st.dataframe(pd.DataFrame(store.history(it["item_id"]))[
-                            ["reviewed_at", "reviewer", "label", "decision", "note"]], hide_index=True)
+                            ["reviewed_at", "reviewer", "source", "label", "decision", "note"]], hide_index=True)
 
 # ---------------------------------------------------------------- override rate
 
 with t_rate:
-    s = override_stats(store)
+    s = override_stats(store, include_simulated=include_sim)
+    if include_sim and s["n_simulated"]:
+        st.warning(f"**Review loop demonstrated with simulated reviews.** {s['n_simulated']} of the {s['n']} "
+                   "decisions below were written from ground truth by a script, not by an operator. These numbers "
+                   "show the loop working; they are not a measured override rate.")
+    elif not include_sim:
+        st.caption("Human reviews only. Simulated (ground-truth demo) reviews are left out; the sidebar toggle "
+                   "includes them.")
     if not s["n"]:
-        st.info("No decisions yet.")
+        st.info("No human decisions yet. Review some cards, or turn on **Include simulated (ground-truth demo) "
+                "reviews** in the sidebar to see the panel with the demo data." if not include_sim
+                else "No decisions yet.")
     else:
         m = st.columns(4)
         m[0].metric("Parts reviewed", s["n"])
@@ -138,6 +161,9 @@ with t_rate:
         m[2].metric("Escape rate (audit)", f"{s['escape_rate']:.0%}" if s["escape_rate"] is not None else "n/a",
                     help=f"audited passed parts that an operator labelled as a defect: "
                          f"{s['audit_escapes']} of {s['audit_n']}")
+        st.caption(f"Based on {s['n']} reviewed part(s), {s['audit_n']} of them audit samples. The audit checks "
+                   f"{policy['queue']['audit']['rate']:.0%} of passed parts, so a few audited parts cannot estimate "
+                   "the miss rate: defects the pipeline passed can easily go unsampled.")
         m[3].metric("To review", c["pending"])
         st.subheader("By pipeline status")
         bs = s["by_status"]
@@ -161,11 +187,16 @@ with t_export:
     st.markdown("Exports every reviewed part (latest decision; UNSURE excluded) as a labelled dataset: "
                 "`labels.jsonl` / `labels.csv`, the crops, and a `manifest.json`. It keeps the pipeline's status "
                 "next to the operator's label, so it serves both as training data and as an evaluation set.")
+    st.markdown("Every record carries `source` (human / simulated) and the manifest counts both. "
+                + ("This export **includes simulated** (ground-truth demo) reviews, as set in the sidebar."
+                   if include_sim else "This export has **human reviews only** (sidebar setting; CLI: "
+                   "`python -m vizexpert.review.export --human-only`)."))
     with_images = st.checkbox("Include the full photos (larger)", value=False)
-    if st.button("Export labelled dataset", type="primary", disabled=c["reviewed"] == 0):
+    n_exportable = c["reviewed"] if include_sim else sum(r["label"] != "UNSURE" for r in store.latest_reviews(("human",)))
+    if st.button("Export labelled dataset", type="primary", disabled=n_exportable == 0):
         stamp = _dt.datetime.now().strftime("%Y%m%d_%H%M%S")
-        out = store.root / "exports" / f"dataset_{stamp}"
-        man = export_dataset(store, out, with_images)
+        out = store.root / "exports" / f"dataset_{stamp}{'' if include_sim else '_human'}"
+        man = export_dataset(store, out, with_images, human_only=not include_sim)
         zip_path = shutil.make_archive(str(out), "zip", out)
         st.session_state["export"] = (str(out), zip_path, man)
     if "export" in st.session_state:
@@ -176,11 +207,13 @@ with t_export:
         st.json({k: v for k, v in man.items() if k != "fields"}, expanded=True)
         st.dataframe(pd.read_json(Path(out) / "labels.jsonl", lines=True)[
             ["sample_id", "part_name", "part_class", "pipeline_status", "label", "decision", "queue_reason",
-             "reviewer", "crop"]], hide_index=True, width="stretch")
+             "reviewer", "source", "crop"]], hide_index=True, width="stretch")
 
 # ---------------------------------------------------------------- storage
 
 with t_store:
+    st.caption("Start over with `python -m vizexpert.review.new_store`: the current store is moved to "
+               "`archive/<time>/` (never deleted) and an empty one is created.")
     st.markdown(f"Store: `{store.root.relative_to(ROOT).as_posix() if store.root.is_relative_to(ROOT) else store.root}`"
                 " · `reviews.db` (SQLite) · `reviews.jsonl` (append-only log, one line per decision) · `crops/`")
     con = sqlite3.connect(store.db_path)
