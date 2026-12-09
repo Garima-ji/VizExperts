@@ -56,7 +56,10 @@ def result_overlay(res, max_width: int = 2000) -> np.ndarray:
             put_label(out, m[:110], (12, 70 + 30 * i), 0.6)
         return out
     results = res.results()
-    out = status_overlay(real, res.rois, results)
+    W = real.shape[1]
+    # the title bar and legend are drawn at 1600-px-equivalent sizes: about 0.75 W x 0.035 W and
+    # 0.38 W x 0.21 W in photo pixels; part labels keep clear of them
+    out = status_overlay(real, res.rois, results, reserved=[(0, 0, 0.75 * W, 0.035 * W), (0, 0, 0.38 * W, 0.21 * W)])
     for r in results:
         loc = res.locations.get(r.stencil)
         if r.front_face and r.shift_reliable and loc is not None:

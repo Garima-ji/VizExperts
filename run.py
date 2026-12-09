@@ -14,7 +14,8 @@ Batch: every photo listed in the case config (data.real_images):
     python run.py --config configs/case1.yaml --batch --out outputs/run
 
 Writes <out>/<case>/<photo>/report.json, report.csv, overlay.png, panel.png, tiles.png
-(+ <out>/<case>/batch_summary.csv in batch mode). Registration results are cached in
+(+ <out>/<case>/batch_summary.csv in batch mode). --enqueue also adds each photo's flagged parts to
+the operator review queue (outputs/reviews; review them on the app's "review queue" page). Registration results are cached in
 outputs/cache/registration (keyed by a hash of CAD + mask + photo + settings); --no-cache
 disables that. Exit code: 0 all OK, 1 defects or review, 2 registration failed / error.
 """
@@ -46,6 +47,8 @@ def parse_args(argv=None):
     ap.add_argument("--no-s2", action="store_true", help="skip the DINOv2 appearance signal")
     ap.add_argument("--no-cache", action="store_true", help="always re-run registration")
     ap.add_argument("--no-figures", action="store_true", help="write report.json / report.csv only")
+    ap.add_argument("--enqueue", action="store_true",
+                    help="add each photo's flagged parts to the operator review queue (configs/review.yaml)")
     return ap.parse_args(argv)
 
 
@@ -83,6 +86,12 @@ def main(argv=None) -> int:
     print(f"{case.name}: {len(case.parts)} parts; DINOv2 {'on' if pipe.s2 else 'off'} "
           f"(loaded in {time.perf_counter() - t:.1f} s)")
     out_root = Path(a.out) / case.name
+    store = policy = None
+    if a.enqueue:
+        from vizexpert.review.queue import enqueue, load_policy
+        from vizexpert.review.store import ReviewStore
+        policy = load_policy()
+        store = ReviewStore(policy["store_dir"])
     worst, rows = 0, []
     for photo in photos:
         ref = reference if reference and Path(reference).resolve() != photo.resolve() else None
@@ -97,6 +106,9 @@ def main(argv=None) -> int:
         for d in sm["defects"] + sm["review"]:
             print(f"      {d}")
         print(f"      -> {w['paths']['report_json'].parent}")
+        if store is not None:
+            q = enqueue(store, res, policy, w["report"])
+            print(f"      review queue: {q['n_items']} part(s) selected, {q['n_new']} new (run {q['run_id']})")
         worst = max(worst, {"ALL_OK": 0, "DEFECTS_FOUND": 1, "REVIEW": 1}.get(sm["verdict"], 2))
         rows.append({"image": photo.name, "verdict": sm["verdict"], "registration": res.registration.gate,
                      "mode": res.mode, "defects": "; ".join(sm["defects"]), "review": "; ".join(sm["review"]),

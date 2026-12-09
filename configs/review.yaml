@@ -1,0 +1,23 @@
+# Operator review queue (Phase 7c). This is review POLICY, not detector settings: it decides which
+# parts a person looks at, never a part's status. The detector stays frozen (configs/frozen_v3.yaml).
+
+store_dir: ../outputs/reviews          # reviews.db (SQLite) + reviews.jsonl (append-only log) + crops/
+
+# Which parts go into the queue, and in what order (lower priority number = reviewed first).
+queue:
+  review:                              # the pipeline could not decide (UNCERTAIN)
+    priority: 1
+  defect:                              # MISSING / ANOMALY / SHIFTED / WRONG_SIZE: confirm before rejecting
+    priority: 2
+  mode_disagreement:                   # with-reference and CAD-only statuses differ (with reference only)
+    priority: 3
+  audit:                               # a random sample of parts the pipeline passed (OK / PRESENT):
+    priority: 4                        # estimates how many defects slip through (escapes)
+    rate: 0.10                         # share of passed parts sampled (deterministic per run + part)
+
+# Labels an operator can give. "UNSURE" is stored but excluded from override rates and the export.
+labels: [OK, MISSING, ANOMALY, SHIFTED, WRONG_SIZE, UNSURE]
+
+crop:
+  context: 1.15                        # crop side = this x the part's search window
+  size_px: 360                         # stored crops are resized to at most this

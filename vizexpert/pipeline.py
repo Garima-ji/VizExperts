@@ -44,6 +44,7 @@ class PipelineResult:
     locations: dict = field(default_factory=dict)                     # stencil -> PartLocation
     timings: dict[str, float] = field(default_factory=dict)
     s2_used: bool = False
+    ctx: object | None = None                                        # PhotoContext the signals / locator used
     analysis_H: np.ndarray | None = None                             # CAD -> real_bgr (upright frame)
 
     @property
@@ -118,6 +119,7 @@ class Pipeline:
         t["presence"] = time.perf_counter() - t2
         t3 = time.perf_counter()
         ctx = pres["ctx"]
+        res.ctx = ctx
         p3_cad = {d.stencil: d.status for d in pres["cad_only"]}
         res.locations = locate_all(ctx, res.rois, cfg, p3_cad)
         for mode, decs in res.presence.items():

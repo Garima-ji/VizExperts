@@ -79,8 +79,9 @@ STATUS_COLORS = {                      # BGR
 
 
 def status_overlay(real_bgr: np.ndarray, rois: list, decisions: list, alpha: float = 0.35, thickness: int = 6,
-                   label_scale: float = 1.6, large_area_frac: float = 0.05) -> np.ndarray:
-    """Each verifiable part's expected region tinted with its status colour, outlined and labelled.
+                   label_scale: float = 1.6, large_area_frac: float = 0.05, reserved: list | None = None) -> np.ndarray:
+    """`reserved`: boxes (x0, y0, x1, y1) that labels must avoid (title, legend).
+    Each verifiable part's expected region tinted with its status colour, outlined and labelled.
     Large structural parts get an outline only. NOT_VISIBLE parts are not drawn (no region)."""
     out = real_bgr.copy()
     tint = real_bgr.copy()
@@ -102,21 +103,90 @@ def status_overlay(real_bgr: np.ndarray, rois: list, decisions: list, alpha: flo
     out[m] = cv2.addWeighted(real_bgr, 1 - alpha, tint, alpha, 0)[m]
     for r, d, col in small:
         cv2.drawContours(out, r.outline(), -1, col, thickness, cv2.LINE_AA)
-    placed: list[tuple[int, int, int, int]] = []
-    t = max(1, int(round(label_scale * 1.5)))
-    for r, d, col in sorted(small, key=lambda e: (e[0].bbox[1], e[0].bbox[0])):
-        x, y, w, h = r.bbox
-        text = getattr(d, "label", None) or f"{r.stencil} {d.status}"
-        (tw, th), base = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, label_scale, t)
-        ly = max(th + 6, y - 10)
-        for _ in range(20):                       # step down until it clears earlier labels
-            box = (x - 3, ly - th - 4, x + tw + 3, ly + base + 2)
-            if not any(box[0] < p[2] and p[0] < box[2] and box[1] < p[3] and p[1] < box[3] for p in placed):
-                break
-            ly += th + base + 8
-        placed.append((x - 3, ly - th - 4, x + tw + 3, ly + base + 2))
-        put_label(out, text, (x, ly), label_scale)
+    labels = [(r, getattr(d, "label", None) or f"{r.stencil} {d.status}", col) for r, d, col in small]
+    place_labels(out, labels, label_scale, reserved=reserved)
     return out
+
+
+def _overlaps(a, b) -> bool:
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+
+def place_labels(img: np.ndarray, items: list, scale: float = 1.6, n_dirs: int = 24,
+                 reserved: list | None = None) -> None:
+    """Label every part OUTSIDE all part regions, with a leader line to the part's outline.
+
+    items: (roi, text, colour). Candidate positions lie on rings around each part's centroid at
+    growing radii, in n_dirs directions; directions pointing away from the centre of all labelled
+    parts are tried first, so labels fan outwards and stacked parts (washer + nut, same centre) get
+    different directions. The first position whose box clears every part's box and every label
+    already placed is taken; if none clears, the least-overlapping one is used."""
+    if not items:
+        return
+    h, w = img.shape[:2]
+    t = max(1, int(round(scale * 1.5)))
+    pad = int(6 * scale)
+    obstacles = [(r.bbox[0], r.bbox[1], r.bbox[0] + r.bbox[2], r.bbox[1] + r.bbox[3]) for r, _, _ in items]
+    reserved = [tuple(int(v) for v in b) for b in (reserved or [])]
+    cs = np.array([r.centroid for r, _, _ in items], np.float64)
+    hub = cs.mean(axis=0)
+    placed: list[tuple] = []
+    draws = []
+    # parts nearest the hub first: they have the least free room around them
+    order = sorted(range(len(items)), key=lambda i: np.hypot(*(cs[i] - hub)))
+    for i in order:
+        r, text, col = items[i]
+        (tw, th), base = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, t)
+        cx, cy = cs[i]
+        x, y, bw, bh = r.bbox
+        r0 = 0.5 * max(bw, bh)
+        out_dir = np.arctan2(cy - hub[1], cx - hub[0]) if np.hypot(cx - hub[0], cy - hub[1]) > 1 else -np.pi / 2
+        dirs = sorted((out_dir + 2 * np.pi * k / n_dirs for k in range(n_dirs)),
+                      key=lambda a: abs(np.angle(np.exp(1j * (a - out_dir)))))
+        best = None
+        for radius in (r0 + 1.5 * pad + 0.5 * max(tw, th) * f for f in (0.6, 1.0, 1.6, 2.4, 3.4)):
+            for a in dirs:
+                lx, ly = cx + radius * np.cos(a), cy + radius * np.sin(a)
+                box = (int(lx - tw / 2 - 3), int(ly - th / 2 - 4), int(lx + tw / 2 + 3), int(ly + th / 2 + base + 2))
+                if box[0] < 0 or box[1] < 0 or box[2] > w or box[3] > h:
+                    continue
+                hits = (sum(_overlaps(box, o) for o in obstacles) + 3 * sum(_overlaps(box, o) for o in placed)
+                        + 10 * sum(_overlaps(box, o) for o in reserved))
+                if best is None or hits < best[0]:
+                    best = (hits, box, a)
+                if hits == 0:
+                    break
+            if best is not None and best[0] == 0:
+                break
+        if best is None:
+            box = (x, max(0, y - th - 8), x + tw + 6, max(th + 8, y))
+            a = -np.pi / 2
+        else:
+            _, box, a = best
+        placed.append(box)
+        # leader: from the part's outline (centroid + r0 towards the label) to the label box's nearest point
+        bx, by = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+        a2 = np.arctan2(by - cy, bx - cx)
+        start = (int(cx + 0.5 * r0 * np.cos(a2) * 1.0), int(cy + 0.5 * r0 * np.sin(a2) * 1.0))
+        if r.mask is not None:                  # step along the ray until leaving the part's mask
+            for k in range(int(r0) + 2):
+                px, py = int(cx + k * np.cos(a2)), int(cy + k * np.sin(a2))
+                mx, my = px - x, py - y
+                if not (0 <= mx < bw and 0 <= my < bh) or not r.mask[my, mx]:
+                    start = (px, py)
+                    break
+        end = (int(np.clip(start[0], box[0], box[2])), int(np.clip(start[1], box[1], box[3])))
+        draws.append((start, end, box, text, col))
+    lw = max(3, 2 * t)
+    for start, end, box, text, col in draws:          # leaders first, labels on top
+        cv2.line(img, start, end, (0, 0, 0), lw + 2, cv2.LINE_AA)
+        cv2.line(img, start, end, col, lw, cv2.LINE_AA)
+        cv2.circle(img, start, lw + 1, col, -1, cv2.LINE_AA)
+    for start, end, box, text, col in draws:
+        (tw, th), base = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, t)
+        org = (box[0] + 3, box[1] + th + 4)
+        put_label(img, text, org, scale)
+        cv2.rectangle(img, (box[0], box[1]), (box[2], box[3]), col, 2, cv2.LINE_AA)
 
 
 def status_legend(img: np.ndarray, statuses=("PRESENT", "MISSING", "ANOMALY", "UNCERTAIN"), org=(12, 60),

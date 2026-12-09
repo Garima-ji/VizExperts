@@ -7,18 +7,50 @@ __pycache__/
 .pytest_cache/
 .ipynb_checkpoints/
 
-# Generated results (re-create with the commands in README.md)
-outputs/
+# Generated results (re-create with the commands in README.md). Everything under outputs/ is
+# ignored (registration cache, app uploads, review store, per-sample results, galleries, run
+# figures) EXCEPT the small final evaluation summaries that the docs and the notebook read.
+outputs/*
+!outputs/eval/
+outputs/eval/*
+!outputs/eval/compare_seed*.md
+!outputs/eval/synthetic/
+outputs/eval/synthetic/*
+!outputs/eval/synthetic/v3_seed2028/
+outputs/eval/synthetic/v3_seed2028/*
+!outputs/eval/synthetic/v3_seed2028/metrics.json
+!outputs/eval/synthetic/v3_seed2028/roc.png
+!outputs/eval/synthetic/v3_seed2028/threshold_sweeps.json
+# (stated explicitly: never commit these, wherever they end up)
+outputs/cache/
+outputs/app_uploads/
+outputs/reviews/
+
+# Operator review store (Phase 7c): SQLite database + JSONL log
+reviews.db
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
 
 # Sample data: large binaries (~107 MB). See data/README.md for where to put it.
 # Remove this line (ideally use Git LFS) if you want the data in the repository.
 data/AI_sample_CAD/
 *.zip
 
-# Model weights / caches
+# Model weights / caches (DINOv2 is downloaded to ~/.cache/torch/hub, outside the repo)
 *.pt
 *.pth
+*.ckpt
+*.onnx
+*.safetensors
+*.pkl
 .cache/
+
+# Streamlit local secrets
+.streamlit/secrets.toml
 
 # Editors / OS
 .vscode/

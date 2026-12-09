@@ -9,6 +9,7 @@ report.csv: the same per-part records, flattened (first line: the mm caveat, '#'
 from __future__ import annotations
 
 import csv
+import io
 import datetime as _dt
 import json
 from pathlib import Path
@@ -227,12 +228,24 @@ def csv_rows(doc: dict) -> list[dict]:
     return rows
 
 
+def csv_text(rows: list[dict]) -> str:
+    """report.csv content (the mm caveat as a comment line, then the table)."""
+    buf = io.StringIO(newline="")
+    buf.write(f"# {MM_NOTE}\n")
+    w = csv.DictWriter(buf, fieldnames=CSV_COLUMNS)
+    w.writeheader()
+    w.writerows({k: r.get(k) for k in CSV_COLUMNS} for r in rows)
+    return buf.getvalue()
+
+
+def json_text(doc: dict) -> str:
+    """report.json content."""
+    return json.dumps(doc, indent=1)
+
+
 def write_csv(rows: list[dict], path: Path) -> None:
     with open(path, "w", newline="", encoding="utf-8") as f:
-        f.write(f"# {MM_NOTE}\n")
-        w = csv.DictWriter(f, fieldnames=CSV_COLUMNS)
-        w.writeheader()
-        w.writerows({k: r.get(k) for k in CSV_COLUMNS} for r in rows)
+        f.write(csv_text(rows))
 
 
 def write_report(res, out_dir: str | Path, figures: bool = True) -> dict:
@@ -244,7 +257,7 @@ def write_report(res, out_dir: str | Path, figures: bool = True) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
     doc = build_report(res)
     paths = {"report_json": out_dir / "report.json", "report_csv": out_dir / "report.csv"}
-    paths["report_json"].write_text(json.dumps(doc, indent=1), encoding="utf-8")
+    paths["report_json"].write_text(json_text(doc), encoding="utf-8")
     write_csv(csv_rows(doc), paths["report_csv"])
     if figures:
         ov = result_overlay(res)
